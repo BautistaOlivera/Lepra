@@ -3,11 +3,14 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import and_, func, or_, select
+from sqlalchemy.orm import selectinload
 
 from auth.roles import require_roles
 from config.db import AsyncSessionLocal
 from models.order import Order, OrderPayment, OrderProduct
 from models.product import Product
+from models.purchase import Purchase
+from models.salary import EmployeeSalaryMonth
 from models.user import User
 from services.dashboard_stats import (
     aggregate_today_cash,
@@ -15,6 +18,12 @@ from services.dashboard_stats import (
     build_dashboard_periods,
     period_windows,
     today_ar_date,
+)
+from services.finance_stats import (
+    build_finance_stats,
+    order_movement,
+    purchase_movement,
+    salary_movement,
 )
 from services.sales_stats import (
     SalesFilters,
@@ -261,4 +270,97 @@ async def get_sales_stats(
     stats["source"] = "server"
     stats["generated_at"] = utc_naive_iso(now)
 
+    return JSONResponse(status_code=200, content=stats)
+
+
+@stats_router.get("/finance")
+async def get_finance_stats(
+    req: Request,
+    date_from: str | None = Query(None, alias="date_from"),
+    date_to: str | None = Query(None, alias="date_to"),
+    granularity: str = Query("day", alias="granularity"),
+):
+    """Gastos de proveedores y sueldos, y ganancias cobradas de pedidos. Solo ADMIN."""
+    payload = require_roles(req.headers, ["ADMIN"])
+    if isinstance(payload, JSONResponse):
+        return payload
+
+    if granularity not in ("day", "week", "month", "year"):
+        return JSONResponse(status_code=400, content={"message": "granularity inválida"})
+
+    now = _utcnow_naive()
+    default_from, default_to = default_date_range(now)
+    d_from = parse_date_param(date_from, default_from)
+    d_to = parse_date_param(date_to, default_to)
+    if d_from > d_to:
+        return JSONResponse(status_code=400, content={"message": "date_from no puede ser posterior a date_to"})
+
+    start_dt = datetime.combine(d_from, datetime.min.time())
+    end_dt = datetime.combine(d_to + timedelta(days=1), datetime.min.time())
+
+    async with AsyncSessionLocal() as session:
+        orders = (
+            await session.execute(
+                select(Order)
+                .options(selectinload(Order.payments))
+                .where(
+                    Order.active.is_(True),
+                    or_(
+                        and_(Order.date.is_not(None), Order.date >= d_from, Order.date <= d_to),
+                        and_(
+                            Order.date.is_(None),
+                            Order.created_at >= start_dt,
+                            Order.created_at < end_dt,
+                        ),
+                    ),
+                )
+            )
+        ).scalars().all()
+        purchases = (
+            await session.execute(
+                select(Purchase).where(
+                    Purchase.active.is_(True),
+                    Purchase.date.is_not(None),
+                    Purchase.date >= d_from,
+                    Purchase.date <= d_to,
+                )
+            )
+        ).scalars().all()
+        salaries = (
+            await session.execute(
+                select(EmployeeSalaryMonth).where(EmployeeSalaryMonth.paid.is_(True))
+            )
+        ).scalars().all()
+
+    movements = []
+    for order in orders:
+        paid = round(sum(float(p.amount or 0) for p in (order.payments or [])), 2)
+        mov = order_movement(
+            active=True,
+            status=order.status,
+            total=float(order.total or 0),
+            amount_paid=paid,
+            order_date=order.date,
+            created_at=order.created_at,
+        )
+        if mov is not None:
+            movements.append(mov)
+    for purchase in purchases:
+        mov = purchase_movement(active=True, total=float(purchase.total or 0), day=purchase.date)
+        if mov is not None:
+            movements.append(mov)
+    for salary in salaries:
+        mov = salary_movement(
+            paid=True,
+            amount=None if salary.amount is None else float(salary.amount),
+            paid_at=salary.paid_at,
+            year=int(salary.year),
+            month=int(salary.month),
+        )
+        if mov is not None:
+            movements.append(mov)
+
+    stats = build_finance_stats(movements, d_from, d_to, granularity)  # type: ignore[arg-type]
+    stats["source"] = "server"
+    stats["generated_at"] = utc_naive_iso(now)
     return JSONResponse(status_code=200, content=stats)

@@ -2131,6 +2131,15 @@ body {
     padding-left: 0.35rem;
     padding-right: 0.35rem;
     font-size: 0.875rem;
+    white-space: normal;
+    line-height: 1.15;
+  }
+
+  .estadisticas-view-mode-btn-inner {
+    flex-wrap: wrap;
+    justify-content: center;
+    text-align: center;
+    row-gap: 0.1rem;
   }
 
   .estadisticas-view-tabs .admin-list-period-type,

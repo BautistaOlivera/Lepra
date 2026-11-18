@@ -293,6 +293,63 @@ export function defaultChartPeriod(now: Date = new Date()): SalesPeriodRange {
   return rangeForChartPreset(DEFAULT_CHART_PRESET_ID, now)
 }
 
+const MONTH_NAMES_ES = [
+  'enero',
+  'febrero',
+  'marzo',
+  'abril',
+  'mayo',
+  'junio',
+  'julio',
+  'agosto',
+  'septiembre',
+  'octubre',
+  'noviembre',
+  'diciembre',
+]
+
+/** `YYYY-MM` si Desde/Hasta cubren exactamente ese mes calendario. */
+export function calendarMonthKey(from: string, to: string): string | null {
+  if (!from || !to) return null
+  if (periodStart(from, 'month') !== from) return null
+  if (periodEnd(from, 'month') !== to) return null
+  return from.slice(0, 7)
+}
+
+export function rangeForCalendarMonth(yearMonth: string): { from: string; to: string } {
+  return { from: periodStart(`${yearMonth}-01`, 'month'), to: periodEnd(`${yearMonth}-01`, 'month') }
+}
+
+export function calendarMonthLabel(yearMonth: string): string {
+  const [year, monthRaw] = yearMonth.split('-')
+  const month = Number(monthRaw)
+  const name = MONTH_NAMES_ES[month - 1]
+  if (!year || !name) return yearMonth
+  return `${name} ${year}`
+}
+
+/** Meses desde enero de hace 3 años hasta el mes en curso. `extraKey` se agrega si el rango actual queda afuera. */
+export function calendarMonthOptions(
+  now: Date = new Date(),
+  extraKey?: string | null
+): { value: string; label: string }[] {
+  const endYear = now.getFullYear()
+  const endMonth = now.getMonth() + 1
+  const startYear = endYear - 3
+  const options: { value: string; label: string }[] = []
+  for (let year = endYear; year >= startYear; year -= 1) {
+    const lastMonth = year === endYear ? endMonth : 12
+    for (let month = lastMonth; month >= 1; month -= 1) {
+      const value = `${year}-${String(month).padStart(2, '0')}`
+      options.push({ value, label: calendarMonthLabel(value) })
+    }
+  }
+  if (extraKey && /^\d{4}-\d{2}$/.test(extraKey) && !options.some((option) => option.value === extraKey)) {
+    options.unshift({ value: extraKey, label: calendarMonthLabel(extraKey) })
+  }
+  return options
+}
+
 export function matchChartPreset(
   from: string,
   to: string,

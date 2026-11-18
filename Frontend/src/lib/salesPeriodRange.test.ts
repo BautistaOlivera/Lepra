@@ -7,6 +7,9 @@ import {
   defaultChartPeriod,
   matchPreset,
   matchChartPreset,
+  calendarMonthKey,
+  calendarMonthLabel,
+  rangeForCalendarMonth,
   rangeForPreset,
   rangeForChartPreset,
   todayLocalIso,
@@ -287,6 +290,15 @@ describe('defaultChartPeriod', () => {
       to: '2026-07-15',
       granularity: 'day',
     })
+  })
+})
+
+describe('calendarMonthKey', () => {
+  it('reconoce un mes calendario completo y rechaza un día suelto', () => {
+    expect(calendarMonthKey('2026-03-01', '2026-03-31')).toBe('2026-03')
+    expect(calendarMonthKey('2026-03-01', '2026-03-30')).toBeNull()
+    expect(rangeForCalendarMonth('2026-02')).toEqual({ from: '2026-02-01', to: '2026-02-28' })
+    expect(calendarMonthLabel('2026-03')).toBe('marzo 2026')
   })
 })
 

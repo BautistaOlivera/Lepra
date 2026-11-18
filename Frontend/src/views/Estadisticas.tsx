@@ -1,16 +1,19 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { Alert, Badge, ButtonGroup, Button, Form, InputGroup } from 'react-bootstrap'
-import { Calendar, LayoutDashboard, Table2 } from 'lucide-react'
+import { Calendar, LayoutDashboard, Scale, Table2 } from 'lucide-react'
 import { LoadingCenter } from '@/components/LoadingOverlay'
 import { DateInputAr } from '@/components/DateInputAr'
 import { Select } from '@/components/Select'
 import { AdminFilterResetButton } from '@/components/AdminFilterResetButton'
 import { EstadisticasCharts } from '@/components/estadisticas/EstadisticasCharts'
+import { EstadisticasFinance } from '@/components/estadisticas/EstadisticasFinance'
 import { SalesProductTable } from '@/components/estadisticas/SalesMatrixTable'
 import { SalesPlanillaTable } from '@/components/estadisticas/SalesPlanillaTable'
 import {
   CUSTOM_PERIOD_PRESET_ID,
   CUSTOM_PERIOD_PRESET_LABEL,
+  calendarMonthKey,
+  calendarMonthOptions,
   chartPresetsForGranularity,
   defaultChartPeriod,
   defaultChartRangeForGranularity,
@@ -21,17 +24,20 @@ import {
   periodEnd,
   periodStart,
   presetsForGranularity,
+  rangeForCalendarMonth,
   rangeForChartPreset,
   rangeForPreset,
   type NamedChartPeriodPresetId,
   type SalesPeriodPresetId,
   type SalesPeriodRange,
 } from '@/lib/salesPeriodRange'
+import { getFinanceStatsHybrid } from '@/repositories/financeStatsRepo'
 import { getSalesStatsHybrid } from '@/repositories/salesStatsRepo'
 import { getProductsPaginatedOfflineFirst } from '@/repositories/productsRepo'
 import { useOnlineStatus } from '@/offline/network'
 import { productDisplayName } from '@/lib/productBrand'
 import type { Product } from '@/types'
+import type { FinanceStats } from '@/types/financeStats'
 import type { SalesGranularity, SalesStats } from '@/types/salesStats'
 
 const GRANULARITY_OPTIONS: { key: SalesGranularity; label: string }[] = [
@@ -41,11 +47,12 @@ const GRANULARITY_OPTIONS: { key: SalesGranularity; label: string }[] = [
   { key: 'year', label: 'Año' },
 ]
 
-type StatsViewMode = 'charts' | 'data'
+type StatsViewMode = 'charts' | 'data' | 'finance'
 
 const VIEW_OPTIONS: { key: StatsViewMode; label: string; Icon: typeof LayoutDashboard }[] = [
   { key: 'data', label: 'Tablas', Icon: Table2 },
   { key: 'charts', label: 'Gráficos', Icon: LayoutDashboard },
+  { key: 'finance', label: 'Gastos y ganancias', Icon: Scale },
 ]
 
 export function Estadisticas() {
@@ -55,6 +62,7 @@ export function Estadisticas() {
 
   const [tablesPeriod, setTablesPeriod] = useState<SalesPeriodRange>(tableDefaults)
   const [chartsPeriod, setChartsPeriod] = useState<SalesPeriodRange>(chartDefaults)
+  const [financePeriod, setFinancePeriod] = useState<SalesPeriodRange>(tableDefaults)
   const [productId, setProductId] = useState<number | null>(null)
   const [category, setCategory] = useState<string | null>(null)
   const [viewMode, setViewMode] = useState<StatsViewMode>('data')
@@ -63,15 +71,22 @@ export function Estadisticas() {
   const [stats, setStats] = useState<SalesStats | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [financeStats, setFinanceStats] = useState<FinanceStats | null>(null)
+  const [financeLoading, setFinanceLoading] = useState(false)
+  const [financeError, setFinanceError] = useState<string | null>(null)
 
   const isTables = viewMode === 'data'
-  const period = isTables ? tablesPeriod : chartsPeriod
+  const isFinance = viewMode === 'finance'
+  const usesTablePresets = viewMode !== 'charts'
+  const period = isFinance ? financePeriod : isTables ? tablesPeriod : chartsPeriod
+  const salesPeriod = viewMode === 'charts' ? chartsPeriod : tablesPeriod
   const dateFrom = period.from
   const dateTo = period.to
   const granularity = period.granularity
 
   function setActivePeriod(next: SalesPeriodRange) {
-    if (isTables) setTablesPeriod(next)
+    if (isFinance) setFinancePeriod(next)
+    else if (isTables) setTablesPeriod(next)
     else setChartsPeriod(next)
   }
 
@@ -101,19 +116,26 @@ export function Estadisticas() {
     return [...cats].sort((a, b) => a.localeCompare(b, 'es')).map((c) => ({ value: c, label: c }))
   }, [products])
 
+  const financeMonth = calendarMonthKey(financePeriod.from, financePeriod.to)
+  const monthOptions = useMemo(
+    () => calendarMonthOptions(new Date(), financeMonth),
+    [financeMonth]
+  )
+
   // Evita que una respuesta vieja pise a una más nueva al cambiar filtros rápido.
   const requestSeq = useRef(0)
+  const financeSeq = useRef(0)
 
   const load = useCallback(async () => {
     const seq = ++requestSeq.current
     setLoading(true)
     setError(null)
     const res = await getSalesStatsHybrid({
-      date_from: dateFrom || undefined,
-      date_to: dateTo || undefined,
+      date_from: salesPeriod.from || undefined,
+      date_to: salesPeriod.to || undefined,
       product_id: productId,
       category,
-      granularity,
+      granularity: salesPeriod.granularity,
     })
     if (seq !== requestSeq.current) return
     if (res.data) {
@@ -122,17 +144,41 @@ export function Estadisticas() {
       setError(res.error?.message ?? 'No se pudieron cargar las estadísticas')
     }
     setLoading(false)
-  }, [dateFrom, dateTo, productId, category, granularity])
+  }, [salesPeriod.from, salesPeriod.to, salesPeriod.granularity, productId, category])
+
+  const loadFinance = useCallback(async () => {
+    const seq = ++financeSeq.current
+    setFinanceLoading(true)
+    setFinanceError(null)
+    const res = await getFinanceStatsHybrid({
+      date_from: financePeriod.from || undefined,
+      date_to: financePeriod.to || undefined,
+      granularity: financePeriod.granularity,
+    })
+    if (seq !== financeSeq.current) return
+    if (res.data) {
+      setFinanceStats(res.data)
+    } else {
+      setFinanceError(res.error?.message ?? 'No se pudieron cargar los gastos y ganancias')
+    }
+    setFinanceLoading(false)
+  }, [financePeriod.from, financePeriod.to, financePeriod.granularity])
 
   useEffect(() => {
+    if (viewMode === 'finance') return
     load()
-  }, [load, online])
+  }, [load, online, viewMode])
+
+  useEffect(() => {
+    if (viewMode !== 'finance') return
+    loadFinance()
+  }, [loadFinance, online, viewMode])
 
   const matchedTablePreset = matchPreset(dateFrom, dateTo, granularity)
   const matchedChartPreset = matchChartPreset(dateFrom, dateTo, granularity)
 
   const periodOptions = useMemo(() => {
-    if (isTables) {
+    if (usesTablePresets) {
       const named = presetsForGranularity(granularity).map((p) => ({
         value: p.id as string,
         label: p.label,
@@ -150,28 +196,35 @@ export function Estadisticas() {
       named.push({ value: CUSTOM_PERIOD_PRESET_ID, label: CUSTOM_PERIOD_PRESET_LABEL })
     }
     return named
-  }, [isTables, granularity, matchedTablePreset, matchedChartPreset])
+  }, [usesTablePresets, granularity, matchedTablePreset, matchedChartPreset])
 
-  const matchedPreset = isTables ? matchedTablePreset : matchedChartPreset
+  const matchedPreset = usesTablePresets ? matchedTablePreset : matchedChartPreset
 
   /**
-   * Tablas: un solo período (Hoy / Esta semana…).
+   * Tablas y gastos: un solo período (Hoy / Esta semana…).
    * Gráficos: un rango de varios buckets para la evolución.
    */
   function applyGranularity(g: SalesGranularity) {
-    const r = isTables ? defaultRangeForGranularity(g) : defaultChartRangeForGranularity(g)
+    const r = usesTablePresets ? defaultRangeForGranularity(g) : defaultChartRangeForGranularity(g)
     setActivePeriod({ from: r.from, to: r.to, granularity: g })
   }
 
   function applyPeriodPreset(id: string | null) {
     if (!id || id === CUSTOM_PERIOD_PRESET_ID) return
-    if (isTables) {
+    if (usesTablePresets) {
       const r = rangeForPreset(id as Exclude<SalesPeriodPresetId, 'custom'>)
       setActivePeriod(r)
       return
     }
     const r = rangeForChartPreset(id as NamedChartPeriodPresetId)
     setActivePeriod(r)
+  }
+
+  /** Mes calendario completo. No cambia la agrupación (día, semana, mes, año). */
+  function applyFinanceMonth(id: string | null) {
+    if (!id) return
+    const range = rangeForCalendarMonth(id)
+    setFinancePeriod((current) => ({ ...range, granularity: current.granularity }))
   }
 
   /** Fechas elegidas a mano se alinean al inicio/fin del período agrupado. */
@@ -198,19 +251,20 @@ export function Estadisticas() {
   function clearFilters() {
     setProductId(null)
     setCategory(null)
-    if (isTables) setTablesPeriod(defaultSalesPeriod())
+    if (isFinance) setFinancePeriod(defaultSalesPeriod())
+    else if (isTables) setTablesPeriod(defaultSalesPeriod())
     else setChartsPeriod(defaultChartPeriod())
   }
 
-  if (loading && !stats) {
+  if (!isFinance && loading && !stats) {
     return <LoadingCenter message="Cargando estadísticas..." />
   }
 
-  if (error && !stats) {
+  if (!isFinance && error && !stats) {
     return <Alert variant="danger">{error}</Alert>
   }
 
-  if (!stats) {
+  if (!isFinance && !stats) {
     return <Alert variant="danger">Error desconocido</Alert>
   }
 
@@ -228,7 +282,7 @@ export function Estadisticas() {
                 role="tab"
                 aria-selected={viewMode === key}
               >
-                <span className="d-inline-flex align-items-center">
+                <span className="d-inline-flex align-items-center estadisticas-view-mode-btn-inner">
                   <Icon size={16} className="me-2" aria-hidden />
                   <span>{label}</span>
                 </span>
@@ -254,11 +308,11 @@ export function Estadisticas() {
               options={periodOptions}
               value={matchedPreset}
               onChange={applyPeriodPreset}
-              placeholder={isTables ? 'Período' : 'Rango'}
+              placeholder={usesTablePresets ? 'Período' : 'Rango'}
               isSearchable={false}
             />
           </div>
-          {stats.source === 'local' ? (
+          {(isFinance ? financeStats?.source : stats?.source) === 'local' ? (
             <Badge bg="secondary" className="fw-normal estadisticas-view-tabs-badge">
               Datos locales (última sincronización)
             </Badge>
@@ -290,50 +344,79 @@ export function Estadisticas() {
             </div>
           </div>
 
-          <div className="admin-list-filter">
-            <Form.Label className="small text-muted mb-1">Producto</Form.Label>
-            <Select
-              options={productOptions}
-              value={productId ?? ''}
-              onChange={(v) => setProductId(v)}
-              placeholder="Todos los productos"
-              isClearable
-            />
-          </div>
-          <div className="admin-list-filter">
-            <Form.Label className="small text-muted mb-1">Categoría</Form.Label>
-            <Select<string>
-              options={categoryOptions}
-              value={category ?? ''}
-              onChange={(v) => setCategory(v)}
-              placeholder="Todas las categorías"
-              isClearable
-            />
-          </div>
+          {isFinance ? (
+            <div className="admin-list-filter">
+              <Form.Label className="small text-muted mb-1">Mes</Form.Label>
+              <Select<string>
+                options={monthOptions}
+                value={financeMonth}
+                onChange={applyFinanceMonth}
+                placeholder="Mes"
+                isSearchable
+              />
+            </div>
+          ) : (
+            <>
+              <div className="admin-list-filter">
+                <Form.Label className="small text-muted mb-1">Producto</Form.Label>
+                <Select
+                  options={productOptions}
+                  value={productId ?? ''}
+                  onChange={(v) => setProductId(v)}
+                  placeholder="Todos los productos"
+                  isClearable
+                />
+              </div>
+              <div className="admin-list-filter">
+                <Form.Label className="small text-muted mb-1">Categoría</Form.Label>
+                <Select<string>
+                  options={categoryOptions}
+                  value={category ?? ''}
+                  onChange={(v) => setCategory(v)}
+                  placeholder="Todas las categorías"
+                  isClearable
+                />
+              </div>
+            </>
+          )}
           <AdminFilterResetButton onClick={clearFilters} />
         </div>
       </div>
 
-      {loading && (
+      {((isFinance && financeLoading && financeStats) || (!isFinance && loading)) && (
         <p className="text-muted small mb-3" aria-live="polite">
           Actualizando...
         </p>
       )}
 
-      {!loading && error && (
+      {!isFinance && !loading && error && (
         <Alert variant="warning" className="mb-3">
           {error} — se muestran los últimos datos cargados.
         </Alert>
       )}
 
-      {viewMode === 'charts' ? (
+      {isFinance && !financeLoading && financeError && financeStats && (
+        <Alert variant="warning" className="mb-3">
+          {financeError} — se muestran los últimos datos cargados.
+        </Alert>
+      )}
+
+      {isFinance ? (
+        !financeStats && !financeError ? (
+          <LoadingCenter message="Cargando gastos y ganancias..." />
+        ) : financeError && !financeStats ? (
+          <Alert variant="danger">{financeError}</Alert>
+        ) : financeStats ? (
+          <EstadisticasFinance stats={financeStats} />
+        ) : null
+      ) : stats && viewMode === 'charts' ? (
         <EstadisticasCharts stats={stats} />
-      ) : (
+      ) : stats ? (
         <div className="estadisticas-tables d-flex flex-column gap-4">
           <SalesPlanillaTable stats={stats} products={products} />
           <SalesProductTable rows={stats.by_product} />
         </div>
-      )}
+      ) : null}
     </div>
   )
 }
