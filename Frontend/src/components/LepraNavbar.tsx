@@ -28,7 +28,7 @@ function AdminNavItem({
 }
 
 const ADMIN_QUICK_LINKS = [
-  { to: '/admin', end: true, icon: LayoutDashboard, label: 'Admin', adminOnly: false },
+  { to: '/admin', end: true, icon: LayoutDashboard, label: 'Admin', adminOnly: true },
   { to: '/admin/clientes', end: false, icon: Users, label: 'Clientes', adminOnly: false },
   { to: '/admin/productos', end: false, icon: Package, label: 'Productos', adminOnly: false },
   { to: '/admin/pedidos', end: false, icon: ClipboardList, label: 'Pedidos', adminOnly: false },
@@ -54,9 +54,7 @@ export function LepraNavbar({
   const closeNav = () => setExpanded(false)
   const isCatalogHome = !!useMatch({ path: '/', end: true })
   const admin = showAdminLink && isAdminUser()
-  const quickLinks = ADMIN_QUICK_LINKS.filter((link) => admin || !link.adminOnly).map((link) =>
-    link.to === '/admin' && !admin ? { ...link, label: 'Inicio' } : link,
-  )
+  const quickLinks = ADMIN_QUICK_LINKS.filter((link) => admin || !link.adminOnly)
 
   return (
     <Navbar

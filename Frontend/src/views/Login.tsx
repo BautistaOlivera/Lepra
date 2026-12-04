@@ -47,11 +47,14 @@ export function Login() {
       }
       toast.success('¡Bienvenido!')
       const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname
-      const target = isStaff
-        ? '/admin'
-        : from && from !== '/login'
-          ? from
-          : '/'
+      const target =
+        rol === 'EMPLOYEE'
+          ? '/admin/pedidos'
+          : isStaff
+            ? '/admin'
+            : from && from !== '/login'
+              ? from
+              : '/'
       navigate(target, { replace: true })
     }
   }

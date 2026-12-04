@@ -42,7 +42,14 @@ export function AppRoutes() {
             </AuthGuard>
           }
         >
-          <Route index element={<Admin />} />
+          <Route
+            index
+            element={
+              <AdminOnly>
+                <Admin />
+              </AdminOnly>
+            }
+          />
           <Route path="clientes" element={<Clientes />} />
           <Route path="productos" element={<Productos />} />
           <Route path="pedidos" element={<Pedidos />} />
