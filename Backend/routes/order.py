@@ -842,7 +842,8 @@ async def deactivate_order(req: Request, order_id: int):
 
 @order_router.put("/{order_id}/status")
 async def set_order_status(req: Request, order_id: int, status: str = ""):
-    """Cambiar estado del pedido. ADMIN, o EMPLOYEE si lo creó. Query: ?status=FULFILLED."""
+    """Cambiar estado del pedido. ADMIN, o EMPLOYEE si lo creó. Query: ?status=FULFILLED.
+    PENDING desde FULFILLED revierte cumplir: el saldo vuelve a calcularse con los pagos."""
     payload = require_roles(req.headers, ["ADMIN", "EMPLOYEE"])
     if isinstance(payload, JSONResponse):
         return payload

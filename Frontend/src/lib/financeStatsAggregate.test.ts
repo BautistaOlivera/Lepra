@@ -19,6 +19,10 @@ describe('orderCollected', () => {
     expect(orderCollected(order({ id: 1, status: 'FULFILLED', total: 100, amount_paid: 10 }))).toBe(100)
   })
 
+  it('al revertir un cumplido vuelve a contar solo lo cobrado', () => {
+    expect(orderCollected(order({ id: 1, status: 'PENDING', total: 100, amount_paid: 10 }))).toBe(10)
+  })
+
   it('pedido cancelado no suma', () => {
     expect(orderCollected(order({ id: 1, status: 'CANCELED', total: 100, amount_paid: 100 }))).toBe(0)
   })

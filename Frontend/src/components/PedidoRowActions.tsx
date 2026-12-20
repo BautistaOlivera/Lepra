@@ -1,5 +1,5 @@
 import { Button } from 'react-bootstrap'
-import { Check, FileText, NotebookPen, Pencil, X } from 'lucide-react'
+import { Check, FileText, NotebookPen, Pencil, Undo2, X } from 'lucide-react'
 import type { Order } from '@/types'
 
 type PedidoRowActionsProps = {
@@ -8,6 +8,7 @@ type PedidoRowActionsProps = {
   onNotas: () => void
   onPdf: () => void
   onFulfill: () => void
+  onRevert: () => void
   onCancel: () => void
   layout?: 'table' | 'card' | 'tile'
 }
@@ -18,6 +19,7 @@ export function PedidoRowActions({
   onNotas,
   onPdf,
   onFulfill,
+  onRevert,
   onCancel,
   layout = 'table',
 }: PedidoRowActionsProps) {
@@ -30,6 +32,9 @@ export function PedidoRowActions({
   const notasLabel = hasNotas ? 'Ver o editar pagos' : 'Registrar pagos'
   const pdfLabel = 'Ver o imprimir pedido'
   const fulfillTitle = syncDisabled ? 'Sincronizá el pedido antes de cumplir' : 'Marcar como cumplido'
+  const revertTitle = syncDisabled
+    ? 'Sincronizá el pedido antes de revertir'
+    : 'Volver el pedido a pendiente'
   const cancelTitle = syncDisabled
     ? 'Sincronizá el pedido antes de cancelar'
     : isFulfilled
@@ -103,6 +108,30 @@ export function PedidoRowActions({
             title={fulfillTitle}
           >
             Cumplir
+          </Button>
+        ))}
+      {isFulfilled &&
+        (isTile ? (
+          <Button
+            variant="outline-warning"
+            className={iconBtnClass}
+            onClick={onRevert}
+            disabled={syncDisabled}
+            aria-label="Revertir pedido cumplido"
+            title={revertTitle}
+          >
+            <Undo2 size={iconSize} aria-hidden />
+          </Button>
+        ) : (
+          <Button
+            variant="outline-warning"
+            size={isCard ? undefined : 'sm'}
+            className={textBtnClass}
+            onClick={onRevert}
+            disabled={syncDisabled}
+            title={revertTitle}
+          >
+            Revertir
           </Button>
         ))}
       {canCancel &&

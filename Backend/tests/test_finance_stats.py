@@ -37,6 +37,20 @@ def test_fulfilled_order_counts_full_total_even_if_payments_are_short():
     assert stats["summary"]["income"] == 100.0
 
 
+def test_reverted_fulfilled_order_counts_only_collected_again():
+    mov = order_movement(
+        active=True,
+        status="PENDING",
+        total=100,
+        amount_paid=10,
+        order_date=date(2026, 5, 10),
+        created_at=None,
+    )
+    assert mov is not None and mov.income == 10.0
+    stats = build_finance_stats([mov], date(2026, 5, 1), date(2026, 5, 31), "day")
+    assert stats["summary"]["income"] == 10.0
+
+
 def test_canceled_order_is_excluded():
     assert (
         order_movement(

@@ -49,6 +49,25 @@ export function orderBalance(
   return Math.max(0, Math.round((Number(order.total || 0) - paid) * 100) / 100)
 }
 
+/** Saldo que queda al volver un pedido a pendiente (pagos reales, sin asumir cobrado el total). */
+export function pendingBalanceFromPayments(
+  order: Pick<Order, 'total' | 'amount_paid' | 'payments'>
+): number {
+  const paid = orderAmountPaid(order)
+  return Math.max(0, Math.round((Number(order.total || 0) - paid) * 100) / 100)
+}
+
+/** Parche local al cambiar estado. Cumplir pone saldo 0; revertir a pendiente lo recalcula. */
+export function orderPatchForStatus(
+  order: Pick<Order, 'total' | 'amount_paid' | 'payments'>,
+  status: Order['status']
+): Partial<Order> {
+  const patch: Partial<Order> = { status }
+  if (status === 'FULFILLED') patch.balance = 0
+  if (status === 'PENDING') patch.balance = pendingBalanceFromPayments(order)
+  return patch
+}
+
 /** Monto a mostrar como pagado (en cumplido se asume cobrado el total). */
 export function orderDisplayPaid(
   order: Pick<Order, 'total' | 'amount_paid' | 'payments' | 'status'>

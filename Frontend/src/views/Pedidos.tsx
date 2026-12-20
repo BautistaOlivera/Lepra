@@ -21,7 +21,7 @@ import { lepraDb } from '@/offline/db'
 import { useOutboxPending } from '@/offline/useOutboxPending'
 import { formatDateFromApi } from '@/lib/formatDate'
 import { formatMoneyWithSymbol } from '@/lib/formatMoney'
-import { orderBalance, orderBalancePreview, orderCustomerLabel, orderLinesPreview } from '@/lib/orderDisplay'
+import { orderBalance, orderBalancePreview, orderCustomerLabel, orderLinesPreview, orderPatchForStatus } from '@/lib/orderDisplay'
 import { DateInputAr } from '@/components/DateInputAr'
 import { releaseBootstrapModalLock } from '@/lib/bootstrapModal'
 import { AdminPageHero } from '@/components/AdminPageHero'
@@ -122,25 +122,23 @@ export function Pedidos() {
       .catch(() => {})
   }, [admin])
 
-  async function handleStatusChange(orderId: number, newStatus: string) {
-    if (orderId < 0) {
+  async function handleStatusChange(order: Order, newStatus: Order['status']) {
+    if (order.id < 0) {
       toast.error('Este pedido aún no está sincronizado')
       return
     }
     if (!isOnlineNow()) {
-      await enqueueCommand('ORDER_STATUS_SET', { id: orderId, status: newStatus })
-      const patch: Partial<Order> = { status: newStatus as Order['status'] }
-      if (newStatus === 'FULFILLED') patch.balance = 0
-      await lepraDb.orders.update(orderId, patch)
+      await enqueueCommand('ORDER_STATUS_SET', { id: order.id, status: newStatus })
+      await lepraDb.orders.update(order.id, orderPatchForStatus(order, newStatus))
       toast.success('Cambio guardado (pendiente de sincronizar)')
       refreshPending().catch(() => {})
       loadOrders()
       return
     }
-    const { error } = await setOrderStatus(orderId, newStatus)
+    const { error } = await setOrderStatus(order.id, newStatus)
     if (error) toast.error(error.message)
     else {
-      toast.success('Estado actualizado')
+      toast.success(newStatus === 'PENDING' ? 'Pedido revertido a pendiente' : 'Estado actualizado')
       loadOrders()
     }
   }
@@ -155,7 +153,20 @@ export function Pedidos() {
       confirmVariant: 'primary',
     })
     if (!ok) return
-    await handleStatusChange(order.id, 'FULFILLED')
+    await handleStatusChange(order, 'FULFILLED')
+  }
+
+  async function requestRevert(order: Order) {
+    const customer = orderCustomerLabel(order)
+    const ok = await confirm({
+      title: 'Revertir pedido cumplido',
+      message: `¿Volver el pedido de ${customer} a pendiente? Se deshace el cobro que asumió cumplir y el historial de pagos queda igual.`,
+      confirmLabel: 'Revertir',
+      cancelLabel: 'Volver',
+      confirmVariant: 'primary',
+    })
+    if (!ok) return
+    await handleStatusChange(order, 'PENDING')
   }
 
   async function requestCancel(order: Order) {
@@ -164,13 +175,13 @@ export function Pedidos() {
     const ok = await confirm({
       title: fromFulfilled ? 'Cancelar pedido cumplido' : 'Cancelar pedido',
       message: fromFulfilled
-        ? `¿Cancelar el pedido cumplido de ${customer}? Solo usalo si se marcó cumplido por error.`
+        ? `¿Cancelar el pedido cumplido de ${customer}? Esta acción no se puede deshacer desde acá.`
         : `¿Cancelar el pedido de ${customer}? Esta acción no se puede deshacer desde acá.`,
       confirmLabel: 'Sí, cancelar',
       cancelLabel: 'Volver',
     })
     if (!ok) return
-    await handleStatusChange(order.id, 'CANCELED')
+    await handleStatusChange(order, 'CANCELED')
   }
 
   function onAddModalClose(refresh?: boolean) {
@@ -288,6 +299,7 @@ export function Pedidos() {
           onNotas={() => setNotasOrder(row.original)}
           onPdf={() => setPdfOrder(row.original)}
           onFulfill={() => requestFulfill(row.original)}
+          onRevert={() => requestRevert(row.original)}
           onCancel={() => requestCancel(row.original)}
           layout="table"
         />
@@ -451,6 +463,7 @@ export function Pedidos() {
                             onNotas={() => setNotasOrder(o)}
                             onPdf={() => setPdfOrder(o)}
                             onFulfill={() => requestFulfill(o)}
+                            onRevert={() => requestRevert(o)}
                             onCancel={() => requestCancel(o)}
                             layout="tile"
                           />
