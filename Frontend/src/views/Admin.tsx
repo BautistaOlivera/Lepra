@@ -9,6 +9,7 @@ import { getDashboardStatsHybrid } from '@/repositories/dashboardRepo'
 import { useOnlineStatus } from '@/offline/network'
 import type { DashboardStats } from '@/types/dashboard'
 import { LEPRA_ADMIN_HERO_IMG } from '@/lib/brandingAssets'
+import { useAdminDataReload } from '@/offline/adminDataEvents'
 
 export function Admin() {
   const online = useOnlineStatus()
@@ -17,9 +18,15 @@ export function Admin() {
   const [error, setError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
-    setLoading(true)
     setError(null)
-    const res = await getDashboardStatsHybrid()
+    const res = await getDashboardStatsHybrid({
+      onRefresh: (fresh) => {
+        if (fresh.data) {
+          setStats(fresh.data)
+          setError(null)
+        }
+      },
+    })
     if (res.data) {
       setStats(res.data)
     } else {
@@ -32,7 +39,11 @@ export function Admin() {
     load()
   }, [load, online])
 
-  if (loading) {
+  useAdminDataReload(() => {
+    load()
+  })
+
+  if (loading && !stats) {
     return <LoadingCenter message="Cargando panel..." />
   }
 

@@ -1,24 +1,35 @@
+import { lazy, Suspense, type ReactNode } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { CatalogLayout } from '@/layouts/CatalogLayout'
 import { AdminLayout } from '@/layouts/AdminLayout'
 import { AuthGuard } from '@/components/AuthGuard'
 import { AdminGuard } from '@/components/AdminGuard'
-import { Catalogo } from '@/views/Catalogo'
-import { Carrito } from '@/views/Carrito'
-import { ProductoDetalle } from '@/views/ProductoDetalle'
 import { Login } from '@/views/Login'
-import { Admin } from '@/views/Admin'
-import { Clientes } from '@/views/Clientes'
-import { Productos } from '@/views/Productos'
-import { Pedidos } from '@/views/Pedidos'
-import { Estadisticas } from '@/views/Estadisticas'
-import { Proveedores } from '@/views/Proveedores'
-import { Empleados } from '@/views/Empleados'
+import { LoadingCenter } from '@/components/LoadingOverlay'
 import { isAdminUser } from '@/offline/admin'
 
-function AdminOnly({ children }: { children: React.ReactNode }) {
+const Catalogo = lazy(() => import('@/views/Catalogo').then((m) => ({ default: m.Catalogo })))
+const Carrito = lazy(() => import('@/views/Carrito').then((m) => ({ default: m.Carrito })))
+const ProductoDetalle = lazy(() =>
+  import('@/views/ProductoDetalle').then((m) => ({ default: m.ProductoDetalle })),
+)
+const Admin = lazy(() => import('@/views/Admin').then((m) => ({ default: m.Admin })))
+const Clientes = lazy(() => import('@/views/Clientes').then((m) => ({ default: m.Clientes })))
+const Productos = lazy(() => import('@/views/Productos').then((m) => ({ default: m.Productos })))
+const Pedidos = lazy(() => import('@/views/Pedidos').then((m) => ({ default: m.Pedidos })))
+const Estadisticas = lazy(() =>
+  import('@/views/Estadisticas').then((m) => ({ default: m.Estadisticas })),
+)
+const Proveedores = lazy(() => import('@/views/Proveedores').then((m) => ({ default: m.Proveedores })))
+const Empleados = lazy(() => import('@/views/Empleados').then((m) => ({ default: m.Empleados })))
+
+function AdminOnly({ children }: { children: ReactNode }) {
   if (!isAdminUser()) return <Navigate to="/admin/pedidos" replace />
   return <>{children}</>
+}
+
+function LazyPage({ children }: { children: ReactNode }) {
+  return <Suspense fallback={<LoadingCenter message="Cargando..." />}>{children}</Suspense>
 }
 
 export function AppRoutes() {
@@ -26,9 +37,30 @@ export function AppRoutes() {
     <BrowserRouter>
       <Routes>
         <Route path="/" element={<CatalogLayout />}>
-          <Route index element={<Catalogo />} />
-          <Route path="producto/:id" element={<ProductoDetalle />} />
-          <Route path="carrito" element={<Carrito />} />
+          <Route
+            index
+            element={
+              <LazyPage>
+                <Catalogo />
+              </LazyPage>
+            }
+          />
+          <Route
+            path="producto/:id"
+            element={
+              <LazyPage>
+                <ProductoDetalle />
+              </LazyPage>
+            }
+          />
+          <Route
+            path="carrito"
+            element={
+              <LazyPage>
+                <Carrito />
+              </LazyPage>
+            }
+          />
           <Route path="login" element={<Login />} />
         </Route>
 
@@ -46,18 +78,43 @@ export function AppRoutes() {
             index
             element={
               <AdminOnly>
-                <Admin />
+                <LazyPage>
+                  <Admin />
+                </LazyPage>
               </AdminOnly>
             }
           />
-          <Route path="clientes" element={<Clientes />} />
-          <Route path="productos" element={<Productos />} />
-          <Route path="pedidos" element={<Pedidos />} />
+          <Route
+            path="clientes"
+            element={
+              <LazyPage>
+                <Clientes />
+              </LazyPage>
+            }
+          />
+          <Route
+            path="productos"
+            element={
+              <LazyPage>
+                <Productos />
+              </LazyPage>
+            }
+          />
+          <Route
+            path="pedidos"
+            element={
+              <LazyPage>
+                <Pedidos />
+              </LazyPage>
+            }
+          />
           <Route
             path="proveedores"
             element={
               <AdminOnly>
-                <Proveedores />
+                <LazyPage>
+                  <Proveedores />
+                </LazyPage>
               </AdminOnly>
             }
           />
@@ -65,7 +122,9 @@ export function AppRoutes() {
             path="estadisticas"
             element={
               <AdminOnly>
-                <Estadisticas />
+                <LazyPage>
+                  <Estadisticas />
+                </LazyPage>
               </AdminOnly>
             }
           />
@@ -73,7 +132,9 @@ export function AppRoutes() {
             path="empleados"
             element={
               <AdminOnly>
-                <Empleados />
+                <LazyPage>
+                  <Empleados />
+                </LazyPage>
               </AdminOnly>
             }
           />

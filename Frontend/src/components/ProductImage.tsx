@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { getImageUrl } from '@/api/product'
+import { getImageUrl, getThumbUrl } from '@/api/product'
 import { productPlaceholderImg } from '@/lib/brandingAssets'
 
 type ProductImageVariant = 'card' | 'detail' | 'thumb'
@@ -15,6 +15,13 @@ type ProductImageProps = {
   linkTo?: string
 }
 
+type ImageStage = 'thumb' | 'full' | 'placeholder'
+
+function initialStage(variant: ProductImageVariant, src?: string | null): ImageStage {
+  if (!src) return 'placeholder'
+  return variant === 'detail' ? 'full' : 'thumb'
+}
+
 export function ProductImage({
   src,
   alt,
@@ -23,10 +30,21 @@ export function ProductImage({
   className = '',
   linkTo,
 }: ProductImageProps) {
-  const [failed, setFailed] = useState(false)
   const placeholder = productPlaceholderImg(category)
-  const primary = getImageUrl(src) || placeholder
-  const url = failed ? placeholder : primary
+  const full = getImageUrl(src)
+  const thumb = getThumbUrl(src)
+  const [stage, setStage] = useState<ImageStage>(() => initialStage(variant, src))
+
+  useEffect(() => {
+    setStage(initialStage(variant, src))
+  }, [src, variant])
+
+  const url =
+    stage === 'placeholder' || (!full && !thumb)
+      ? placeholder
+      : stage === 'thumb'
+        ? thumb || full || placeholder
+        : full || placeholder
 
   const frame = (
     <div
@@ -37,7 +55,12 @@ export function ProductImage({
         alt={alt}
         loading="lazy"
         decoding="async"
-        onError={() => setFailed(true)}
+        onError={() => {
+          setStage((prev) => {
+            if (prev === 'thumb' && full && full !== thumb) return 'full'
+            return 'placeholder'
+          })
+        }}
       />
     </div>
   )

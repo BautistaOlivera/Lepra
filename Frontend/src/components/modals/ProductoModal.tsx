@@ -141,10 +141,19 @@ export function ProductoModal({ show, onClose, editingProduct, onCreated }: Prod
     ;(async () => {
       try {
         if (isOnlineNow()) {
-          await getProductsPaginatedOfflineFirst({
-            limit: 100,
-            filters: { admin_list: true },
-          })
+          await getProductsPaginatedOfflineFirst(
+            {
+              limit: 100,
+              filters: { admin_list: true },
+            },
+            {
+              onRefresh: async () => {
+                const brands = await getExistingProductBrands()
+                if (cancelled) return
+                setBrandOptions(brands.map((b) => ({ value: b, label: b })))
+              },
+            },
+          )
         }
         const brands = await getExistingProductBrands()
         if (cancelled) return

@@ -1,7 +1,7 @@
-import { api, apiUpload, getImageUrl } from './client'
+import { api, apiUpload, getImageUrl, getThumbUrl } from './client'
 import { Product, PaginatedRequest, PaginatedResponse, ProductStatus } from '@/types'
 
-export { getImageUrl }
+export { getImageUrl, getThumbUrl }
 
 export async function uploadProductImage(file: File, productName: string, productBrand?: string) {
   const form = new FormData()

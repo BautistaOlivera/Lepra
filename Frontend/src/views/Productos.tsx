@@ -1,10 +1,10 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { Button, Badge, Form, InputGroup, Card } from 'react-bootstrap'
 import { LoadingCenter } from '@/components/LoadingOverlay'
 import { Plus, Pencil, Trash2, Search, CheckCircle2, CircleAlert, Settings, Package } from 'lucide-react'
 import { createColumnHelper } from '@tanstack/react-table'
 import { Link } from 'react-router-dom'
-import { deactivateProduct, getImageUrl, setProductVisibility } from '@/api/product'
+import { deactivateProduct, getImageUrl, getThumbUrl, setProductVisibility } from '@/api/product'
 import { getProductsPaginatedOfflineFirst, isProductInactive } from '@/repositories/productsRepo'
 import {
   isProductInCatalog,
@@ -30,6 +30,8 @@ import { useOutboxPending } from '@/offline/useOutboxPending'
 import { releaseBootstrapModalLock } from '@/lib/bootstrapModal'
 import { useConfirm } from '@/context/ConfirmContext'
 import { productPlaceholderImg } from '@/lib/brandingAssets'
+import { useIsLgUp } from '@/hooks/useIsLgUp'
+import { useAdminDataReload } from '@/offline/adminDataEvents'
 
 const columnHelper = createColumnHelper<Product>()
 
@@ -64,32 +66,51 @@ export function Productos() {
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null)
   const [statusFilter, setStatusFilter] = useState<ProductAdminStatusFilter>('all')
   const { products: pendingProducts, refresh: refreshPending } = useOutboxPending()
+  const isLgUp = useIsLgUp()
 
   useEffect(() => {
     const t = setTimeout(() => setSearchDebounced(search), 300)
     return () => clearTimeout(t)
   }, [search])
 
+  const productsReq = useRef(0)
   const loadProducts = useCallback(async (lastId?: number) => {
+    const seq = ++productsReq.current
     setLoading(true)
     const filters: Record<string, unknown> = { admin_list: true, status: statusFilter }
     if (searchDebounced.trim()) filters.search = searchDebounced.trim()
     if (categoryFilter) filters.category = categoryFilter
-    const { data } = await getProductsPaginatedOfflineFirst({
-      limit: 20,
-      last_seen_id: lastId ?? null,
-      filters,
-    })
-    if (data) {
-      setProducts((prev) => (lastId ? [...prev, ...data.items] : data.items))
-      setNextCursor(data.next_cursor)
+    const apply = (items: Product[], next: number | null) => {
+      setProducts((prev) => (lastId ? [...prev, ...items] : items))
+      setNextCursor(next)
     }
+    const { data } = await getProductsPaginatedOfflineFirst(
+      {
+        limit: 20,
+        last_seen_id: lastId ?? null,
+        filters,
+      },
+      lastId
+        ? undefined
+        : {
+            onRefresh: (res) => {
+              if (seq !== productsReq.current || !res.data) return
+              apply(res.data.items, res.data.next_cursor)
+            },
+          },
+    )
+    if (seq !== productsReq.current) return
+    if (data) apply(data.items, data.next_cursor)
     setLoading(false)
   }, [searchDebounced, categoryFilter, statusFilter])
 
   useEffect(() => {
     loadProducts()
   }, [loadProducts])
+
+  useAdminDataReload(() => {
+    loadProducts()
+  })
 
   function handleAdd() {
     setEditingProduct(null)
@@ -171,9 +192,21 @@ export function Productos() {
       size: 60,
       cell: ({ row }) => (
         <img
-          src={getImageUrl(row.original.img) || productPlaceholderImg(row.original.category)}
+          src={getThumbUrl(row.original.img) || getImageUrl(row.original.img) || productPlaceholderImg(row.original.category)}
           alt={row.original.name}
+          loading="lazy"
+          decoding="async"
           style={{ width: 48, height: 48, objectFit: 'cover', borderRadius: 6 }}
+          onError={(e) => {
+            const el = e.currentTarget
+            const full = getImageUrl(row.original.img)
+            const placeholder = productPlaceholderImg(row.original.category)
+            if (full && el.src !== full && !el.src.endsWith(full)) {
+              el.src = full
+              return
+            }
+            el.src = placeholder
+          }}
         />
       ),
     }),
@@ -334,7 +367,8 @@ export function Productos() {
         <LoadingCenter message="Cargando productos..." />
       ) : (
         <>
-          <div className="admin-list-mobile d-lg-none">
+          {!isLgUp ? (
+          <div className="admin-list-mobile">
             {products.length === 0 ? (
               <p className="text-muted text-center py-4 mb-0">No hay productos con estos filtros.</p>
             ) : (
@@ -348,9 +382,21 @@ export function Productos() {
                         aria-label={`Ver ${p.name}`}
                       >
                         <img
-                          src={getImageUrl(p.img) || productPlaceholderImg(p.category)}
+                          src={getThumbUrl(p.img) || getImageUrl(p.img) || productPlaceholderImg(p.category)}
                           alt=""
                           className="admin-list-card-image rounded"
+                          loading="lazy"
+                          decoding="async"
+                          onError={(e) => {
+                            const el = e.currentTarget
+                            const full = getImageUrl(p.img)
+                            const placeholder = productPlaceholderImg(p.category)
+                            if (full && el.src !== full && !el.src.endsWith(full)) {
+                              el.src = full
+                              return
+                            }
+                            el.src = placeholder
+                          }}
                         />
                       </Link>
                       <div className="min-w-0 flex-grow-1 overflow-hidden">
@@ -418,10 +464,11 @@ export function Productos() {
               ))
             )}
           </div>
-
-          <div className="admin-list-desktop d-none d-lg-block">
+          ) : (
+          <div className="admin-list-desktop">
             <DataTable columns={columns} data={products} getRowId={(row) => String(row.id)} />
           </div>
+          )}
         </>
       )}
 

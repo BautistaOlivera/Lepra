@@ -10,6 +10,8 @@ BACKEND_DIR = os.path.dirname(os.path.dirname(__file__))
 UPLOAD_DIR = os.path.join(BACKEND_DIR, "uploads")
 MAX_IMAGE_WIDTH = 1200
 WEBP_QUALITY = 80
+THUMB_MAX_WIDTH = 320
+THUMB_WEBP_QUALITY = 75
 LOGO_WATERMARK_ALPHA = 1.0
 # Logo centrado en el medio de la imagen (independiente del texto inferior)
 LOGO_MAX_WIDTH_RATIO = 0.50
@@ -270,3 +272,27 @@ def process_product_upload(
         img.save(output, format="WEBP", quality=WEBP_QUALITY, method=6, optimize=True)
         optimized = output.getvalue()
         return optimized, img.width, img.height
+
+
+def thumb_filename_for(filename: str) -> str:
+    """`abc.webp` → `abc_thumb.webp`. Si ya es thumb, lo deja igual."""
+    name = os.path.basename(filename)
+    stem, ext = os.path.splitext(name)
+    if stem.endswith("_thumb"):
+        return name
+    return f"{stem}_thumb{ext or '.webp'}"
+
+
+def make_product_thumb(content: bytes) -> bytes:
+    """Miniatura WebP (~320 px de ancho) a partir de la imagen ya marcada."""
+    with Image.open(BytesIO(content)) as img:
+        img = ImageOps.exif_transpose(img)
+        if img.mode != "RGB":
+            img = img.convert("RGB")
+        if img.width > THUMB_MAX_WIDTH:
+            ratio = THUMB_MAX_WIDTH / float(img.width)
+            target_height = max(1, int(img.height * ratio))
+            img = img.resize((THUMB_MAX_WIDTH, target_height), Image.Resampling.LANCZOS)
+        output = BytesIO()
+        img.save(output, format="WEBP", quality=THUMB_WEBP_QUALITY, method=6, optimize=True)
+        return output.getvalue()

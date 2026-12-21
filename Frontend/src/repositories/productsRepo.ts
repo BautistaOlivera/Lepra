@@ -6,6 +6,9 @@ import { isOnlineNow } from '@/offline/network'
 import { clampLimit, toOfflinePage } from './pagination'
 import { mergeProductForCache } from '@/lib/productMerge'
 import { isProductInCatalog, isProductInactive, productStatus } from '@/lib/productStatus'
+import { hasUsableCache, refreshInBackground, type OfflineFirstOptions, type RepoResult } from './offlineFirst'
+
+type ProductsPage = RepoResult<PaginatedResponse<Product>>
 
 function filterProducts(all: Product[], filters: Record<string, unknown> = {}): Product[] {
   let items = all
@@ -39,31 +42,49 @@ function filterProducts(all: Product[], filters: Record<string, unknown> = {}): 
   return items
 }
 
-export async function getProductsPaginatedOfflineFirst(
-  params: PaginatedRequest
-): Promise<{ data?: PaginatedResponse<Product>; error?: { status: number; message: string } }> {
-  const limit = clampLimit(params.limit, 20)
-  const filters = (params.filters ?? {}) as Record<string, unknown>
-
-  if (isOnlineNow()) {
-    const res = await getProductsPaginated({ ...params, limit })
-    if (res.data?.items?.length) {
-      for (const item of res.data.items) {
-        const existing = await lepraDb.products.get(item.id)
-        await lepraDb.products.put(mergeProductForCache(existing, item))
-      }
+async function fetchProductsOnline(params: PaginatedRequest, limit: number): Promise<ProductsPage> {
+  const res = await getProductsPaginated({ ...params, limit })
+  if (res.data?.items?.length) {
+    for (const item of res.data.items) {
+      const existing = await lepraDb.products.get(item.id)
+      await lepraDb.products.put(mergeProductForCache(existing, item))
     }
-    return res
   }
+  return res
+}
 
+async function readProductsLocal(
+  params: PaginatedRequest,
+  limit: number,
+  filters: Record<string, unknown>,
+): Promise<ProductsPage> {
   if (!isStaffUser()) {
     return { error: { status: 0, message: 'Sin conexión' } }
   }
-
   const all = await lepraDb.products.toArray()
   const filtered = filterProducts(all, filters)
   const page = toOfflinePage(filtered, { ...params, limit }, (p) => p.id)
   return { data: page }
+}
+
+export async function getProductsPaginatedOfflineFirst(
+  params: PaginatedRequest,
+  opts?: OfflineFirstOptions<PaginatedResponse<Product>>,
+): Promise<ProductsPage> {
+  const limit = clampLimit(params.limit, 20)
+  const filters = (params.filters ?? {}) as Record<string, unknown>
+
+  if (isStaffUser() && (await hasUsableCache(lepraDb.products, 'products_lastSync'))) {
+    const local = await readProductsLocal(params, limit, filters)
+    if (isOnlineNow()) refreshInBackground(fetchProductsOnline(params, limit), opts?.onRefresh)
+    return local
+  }
+
+  if (isOnlineNow()) {
+    return fetchProductsOnline(params, limit)
+  }
+
+  return readProductsLocal(params, limit, filters)
 }
 
 /** Marcas únicas desde el cache local (para sugerencias al crear productos). */

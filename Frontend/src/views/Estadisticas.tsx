@@ -39,6 +39,7 @@ import { productDisplayName } from '@/lib/productBrand'
 import type { Product } from '@/types'
 import type { FinanceStats } from '@/types/financeStats'
 import type { SalesGranularity, SalesStats } from '@/types/salesStats'
+import { useAdminDataReload } from '@/offline/adminDataEvents'
 
 const GRANULARITY_OPTIONS: { key: SalesGranularity; label: string }[] = [
   { key: 'day', label: 'Día' },
@@ -91,7 +92,14 @@ export function Estadisticas() {
   }
 
   useEffect(() => {
-    getProductsPaginatedOfflineFirst({ limit: 500, filters: { active: true } }).then(({ data }) => {
+    getProductsPaginatedOfflineFirst(
+      { limit: 500, filters: { active: true } },
+      {
+        onRefresh: ({ data }) => {
+          if (data) setProducts(data.items)
+        },
+      },
+    ).then(({ data }) => {
       if (data) setProducts(data.items)
     })
   }, [])
@@ -130,13 +138,24 @@ export function Estadisticas() {
     const seq = ++requestSeq.current
     setLoading(true)
     setError(null)
-    const res = await getSalesStatsHybrid({
-      date_from: salesPeriod.from || undefined,
-      date_to: salesPeriod.to || undefined,
-      product_id: productId,
-      category,
-      granularity: salesPeriod.granularity,
-    })
+    const res = await getSalesStatsHybrid(
+      {
+        date_from: salesPeriod.from || undefined,
+        date_to: salesPeriod.to || undefined,
+        product_id: productId,
+        category,
+        granularity: salesPeriod.granularity,
+      },
+      {
+        onRefresh: (fresh) => {
+          if (seq !== requestSeq.current) return
+          if (fresh.data) {
+            setStats(fresh.data)
+            setError(null)
+          }
+        },
+      },
+    )
     if (seq !== requestSeq.current) return
     if (res.data) {
       setStats(res.data)
@@ -150,11 +169,22 @@ export function Estadisticas() {
     const seq = ++financeSeq.current
     setFinanceLoading(true)
     setFinanceError(null)
-    const res = await getFinanceStatsHybrid({
-      date_from: financePeriod.from || undefined,
-      date_to: financePeriod.to || undefined,
-      granularity: financePeriod.granularity,
-    })
+    const res = await getFinanceStatsHybrid(
+      {
+        date_from: financePeriod.from || undefined,
+        date_to: financePeriod.to || undefined,
+        granularity: financePeriod.granularity,
+      },
+      {
+        onRefresh: (fresh) => {
+          if (seq !== financeSeq.current) return
+          if (fresh.data) {
+            setFinanceStats(fresh.data)
+            setFinanceError(null)
+          }
+        },
+      },
+    )
     if (seq !== financeSeq.current) return
     if (res.data) {
       setFinanceStats(res.data)
@@ -173,6 +203,11 @@ export function Estadisticas() {
     if (viewMode !== 'finance') return
     loadFinance()
   }, [loadFinance, online, viewMode])
+
+  useAdminDataReload(() => {
+    if (viewMode === 'finance') loadFinance()
+    else load()
+  })
 
   const matchedTablePreset = matchPreset(dateFrom, dateTo, granularity)
   const matchedChartPreset = matchChartPreset(dateFrom, dateTo, granularity)

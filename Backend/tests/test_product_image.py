@@ -2,7 +2,13 @@ from io import BytesIO
 
 from PIL import Image
 
-from services.product_image import apply_product_branding, process_product_upload
+from services.product_image import (
+    THUMB_MAX_WIDTH,
+    apply_product_branding,
+    make_product_thumb,
+    process_product_upload,
+    thumb_filename_for,
+)
 
 
 def _solid_png(width: int, height: int, color=(120, 80, 40)) -> bytes:
@@ -66,3 +72,18 @@ def test_process_product_upload_returns_webp():
     assert optimized[:4] == b"RIFF"
     with Image.open(BytesIO(optimized)) as img:
         assert img.format == "WEBP"
+
+
+def test_thumb_filename_for():
+    assert thumb_filename_for("abc123.webp") == "abc123_thumb.webp"
+    assert thumb_filename_for("abc123_thumb.webp") == "abc123_thumb.webp"
+
+
+def test_make_product_thumb_resizes_wide_image():
+    content = _solid_png(800, 600)
+    optimized, _, _ = process_product_upload(content, "Manteca")
+    thumb = make_product_thumb(optimized)
+    with Image.open(BytesIO(thumb)) as img:
+        assert img.format == "WEBP"
+        assert img.width == THUMB_MAX_WIDTH
+        assert img.height == 240

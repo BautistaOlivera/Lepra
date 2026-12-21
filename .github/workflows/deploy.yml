@@ -97,6 +97,7 @@ jobs:
           source venv/bin/activate
           pip install -r requirements.txt -q
           python3 scripts/sync_branding_logo.py
+          python3 scripts/backfill_product_thumbs.py
           chown -R ellepra-mg:ellepra-mg /home/ellepra-mg/lepra-api
           chown ellepra-mg:ellepra-mg "$BACKEND/uploads/lepra-logo-watermark.png" 2>/dev/null || true
           if ! systemctl restart lepra-api; then

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Badge, Button, Card, Form, InputGroup } from 'react-bootstrap'
 import { Calendar, CheckCircle2, Pencil, Plus, Search, Trash2, Truck } from 'lucide-react'
 import { createColumnHelper } from '@tanstack/react-table'
@@ -25,6 +25,8 @@ import { releaseBootstrapModalLock } from '@/lib/bootstrapModal'
 import { useConfirm } from '@/context/ConfirmContext'
 import { formatDateFromApi } from '@/lib/formatDate'
 import { formatMoneyWithSymbol } from '@/lib/formatMoney'
+import { useIsLgUp } from '@/hooks/useIsLgUp'
+import { useAdminDataReload } from '@/offline/adminDataEvents'
 
 const supplierColumns = createColumnHelper<Supplier>()
 const purchaseColumns = createColumnHelper<Purchase>()
@@ -39,6 +41,7 @@ function SyncBadge({ pending, id }: { pending: boolean; id: number }) {
 export function Proveedores() {
   const confirm = useConfirm()
   const { suppliers: pendingSuppliers, purchases: pendingPurchases, refresh: refreshPending } = useOutboxPending()
+  const isLgUp = useIsLgUp()
   const [section, setSection] = useState<ProveedoresSection>('purchases')
 
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
@@ -91,22 +94,39 @@ export function Proveedores() {
     setSupplierOptions(acc)
   }, [])
 
+  const suppliersReq = useRef(0)
+  const purchasesReq = useRef(0)
+
   const loadSuppliers = useCallback(
     async (lastId?: number) => {
+      const seq = ++suppliersReq.current
       setSuppliersLoading(true)
       const filters: Record<string, unknown> = {}
       if (supplierSearchDebounced.trim()) filters.search = supplierSearchDebounced.trim()
       if (supplierActive !== null) filters.active = supplierActive
-      const { data, error } = await getSuppliersPaginatedOfflineFirst({
-        limit: 20,
-        last_seen_id: lastId ?? null,
-        filters,
-      })
-      if (error) toast.error(error.message)
-      if (data) {
-        setSuppliers((prev) => (lastId ? [...prev, ...data.items] : data.items))
-        setSupplierCursor(data.next_cursor)
+      const apply = (items: Supplier[], next: number | null) => {
+        setSuppliers((prev) => (lastId ? [...prev, ...items] : items))
+        setSupplierCursor(next)
       }
+      const { data, error } = await getSuppliersPaginatedOfflineFirst(
+        {
+          limit: 20,
+          last_seen_id: lastId ?? null,
+          filters,
+        },
+        lastId
+          ? undefined
+          : {
+              onRefresh: (res) => {
+                if (seq !== suppliersReq.current) return
+                if (res.error) toast.error(res.error.message)
+                if (res.data) apply(res.data.items, res.data.next_cursor)
+              },
+            },
+      )
+      if (seq !== suppliersReq.current) return
+      if (error) toast.error(error.message)
+      if (data) apply(data.items, data.next_cursor)
       setSuppliersLoading(false)
     },
     [supplierSearchDebounced, supplierActive],
@@ -114,6 +134,7 @@ export function Proveedores() {
 
   const loadPurchases = useCallback(
     async (lastId?: number) => {
+      const seq = ++purchasesReq.current
       setPurchasesLoading(true)
       const filters: Record<string, unknown> = {}
       if (purchaseSearchDebounced.trim()) filters.search = purchaseSearchDebounced.trim()
@@ -121,16 +142,29 @@ export function Proveedores() {
       if (dateFrom) filters.date_from = dateFrom
       if (dateTo) filters.date_to = dateTo
       if (purchaseActive !== null) filters.active = purchaseActive
-      const { data, error } = await getPurchasesPaginatedOfflineFirst({
-        limit: 20,
-        last_seen_id: lastId ?? null,
-        filters,
-      })
-      if (error) toast.error(error.message)
-      if (data) {
-        setPurchases((prev) => (lastId ? [...prev, ...data.items] : data.items))
-        setPurchaseCursor(data.next_cursor)
+      const apply = (items: Purchase[], next: number | null) => {
+        setPurchases((prev) => (lastId ? [...prev, ...items] : items))
+        setPurchaseCursor(next)
       }
+      const { data, error } = await getPurchasesPaginatedOfflineFirst(
+        {
+          limit: 20,
+          last_seen_id: lastId ?? null,
+          filters,
+        },
+        lastId
+          ? undefined
+          : {
+              onRefresh: (res) => {
+                if (seq !== purchasesReq.current) return
+                if (res.error) toast.error(res.error.message)
+                if (res.data) apply(res.data.items, res.data.next_cursor)
+              },
+            },
+      )
+      if (seq !== purchasesReq.current) return
+      if (error) toast.error(error.message)
+      if (data) apply(data.items, data.next_cursor)
       setPurchasesLoading(false)
     },
     [purchaseSearchDebounced, purchaseSupplier, dateFrom, dateTo, purchaseActive],
@@ -143,6 +177,12 @@ export function Proveedores() {
   useEffect(() => {
     loadPurchases()
   }, [loadPurchases])
+
+  useAdminDataReload(() => {
+    loadSuppliers()
+    loadPurchases()
+    loadSupplierOptions().catch(() => {})
+  })
 
   useEffect(() => {
     loadSupplierOptions().catch(() => {})
@@ -430,7 +470,8 @@ export function Proveedores() {
           <LoadingCenter message="Cargando proveedores..." />
         ) : (
           <>
-            <div className="admin-list-mobile d-lg-none">
+            {!isLgUp ? (
+            <div className="admin-list-mobile">
               {suppliers.length === 0 ? (
                 <p className="text-muted text-center py-4 mb-0">No hay proveedores con estos filtros.</p>
               ) : (
@@ -474,9 +515,11 @@ export function Proveedores() {
                 ))
               )}
             </div>
-            <div className="admin-list-desktop d-none d-lg-block">
+            ) : (
+            <div className="admin-list-desktop">
               <DataTable columns={supplierCols} data={suppliers} getRowId={(row) => String(row.id)} />
             </div>
+            )}
           </>
         )}
         {supplierCursor && (
@@ -571,7 +614,8 @@ export function Proveedores() {
           <LoadingCenter message="Cargando abastecimientos..." />
         ) : (
           <>
-            <div className="admin-list-mobile d-lg-none">
+            {!isLgUp ? (
+            <div className="admin-list-mobile">
               {purchases.length === 0 ? (
                 <p className="text-muted text-center py-4 mb-0">No hay abastecimientos con estos filtros.</p>
               ) : (
@@ -633,9 +677,11 @@ export function Proveedores() {
                 ))
               )}
             </div>
-            <div className="admin-list-desktop d-none d-lg-block">
+            ) : (
+            <div className="admin-list-desktop">
               <DataTable columns={purchaseCols} data={purchases} getRowId={(row) => String(row.id)} />
             </div>
+            )}
           </>
         )}
         {purchaseCursor && (

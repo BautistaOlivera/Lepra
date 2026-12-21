@@ -199,8 +199,30 @@ export function PedidoModal({ show, onClose, onDraftChange, order = null }: Pedi
     }
 
     Promise.all([
-      getUsersPaginatedOfflineFirst({ limit: 100, filters: {} }),
-      getProductsPaginatedOfflineFirst({ limit: 100, filters: { admin_list: true } }),
+      getUsersPaginatedOfflineFirst(
+        { limit: 100, filters: {} },
+        {
+          onRefresh: (usersRes) => {
+            if (usersRes.data) setUsers(usersRes.data.items)
+          },
+        },
+      ),
+      getProductsPaginatedOfflineFirst(
+        { limit: 100, filters: { admin_list: true } },
+        {
+          onRefresh: (productsRes) => {
+            const nextProducts = productsRes.data?.items ?? []
+            if (!productsRes.data) return
+            setProducts(nextProducts)
+            setLines((prev) =>
+              prev.map((line) => ({
+                ...line,
+                product: line.id_product ? nextProducts.find((p) => p.id === line.id_product) : undefined,
+              })),
+            )
+          },
+        },
+      ),
     ])
       .then(([usersRes, productsRes]) => {
         const nextProducts = productsRes.data?.items ?? []

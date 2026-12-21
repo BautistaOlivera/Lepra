@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { Button, Badge, Form, InputGroup, Card } from 'react-bootstrap'
 import { LoadingCenter } from '@/components/LoadingOverlay'
 import { Plus, Pencil, Trash2, Search, CheckCircle2, Users } from 'lucide-react'
@@ -19,6 +19,8 @@ import { releaseBootstrapModalLock } from '@/lib/bootstrapModal'
 import { useConfirm } from '@/context/ConfirmContext'
 import { AdminPageHero } from '@/components/AdminPageHero'
 import { isEmployeeUser } from '@/offline/admin'
+import { useIsLgUp } from '@/hooks/useIsLgUp'
+import { useAdminDataReload } from '@/offline/adminDataEvents'
 
 const columnHelper = createColumnHelper<User>()
 
@@ -50,34 +52,53 @@ export function Clientes() {
   const [activeFilter, setActiveFilter] = useState<boolean | null>(true)
   const { users: pendingUsers, refresh: refreshPending } = useOutboxPending()
   const employee = isEmployeeUser()
+  const isLgUp = useIsLgUp()
 
   useEffect(() => {
     const t = setTimeout(() => setSearchDebounced(search), 300)
     return () => clearTimeout(t)
   }, [search])
 
+  const usersReq = useRef(0)
   const loadUsers = useCallback(async (lastId?: number) => {
+    const seq = ++usersReq.current
     setLoading(true)
     const filters: Record<string, unknown> = {}
     if (searchDebounced.trim()) filters.search = searchDebounced.trim()
     if (employee) filters.rol = 'CLIENT'
     else if (rolFilter) filters.rol = rolFilter
     if (activeFilter !== null) filters.active = activeFilter
-    const { data } = await getUsersPaginatedOfflineFirst({
-      limit: 20,
-      last_seen_id: lastId ?? null,
-      filters,
-    })
-    if (data) {
-      setUsers((prev) => (lastId ? [...prev, ...data.items] : data.items))
-      setNextCursor(data.next_cursor)
+    const apply = (items: User[], next: number | null) => {
+      setUsers((prev) => (lastId ? [...prev, ...items] : items))
+      setNextCursor(next)
     }
+    const { data } = await getUsersPaginatedOfflineFirst(
+      {
+        limit: 20,
+        last_seen_id: lastId ?? null,
+        filters,
+      },
+      lastId
+        ? undefined
+        : {
+            onRefresh: (res) => {
+              if (seq !== usersReq.current || !res.data) return
+              apply(res.data.items, res.data.next_cursor)
+            },
+          },
+    )
+    if (seq !== usersReq.current) return
+    if (data) apply(data.items, data.next_cursor)
     setLoading(false)
   }, [searchDebounced, rolFilter, activeFilter, employee])
 
   useEffect(() => {
     loadUsers()
   }, [loadUsers])
+
+  useAdminDataReload(() => {
+    loadUsers()
+  })
 
   function handleAdd() {
     setEditingUser(null)
@@ -261,7 +282,8 @@ export function Clientes() {
         <LoadingCenter message="Cargando clientes..." />
       ) : (
         <>
-          <div className="admin-list-mobile d-lg-none">
+          {!isLgUp ? (
+          <div className="admin-list-mobile">
             {users.length === 0 ? (
               <p className="text-muted text-center py-4 mb-0">No hay clientes con estos filtros.</p>
             ) : (
@@ -319,10 +341,11 @@ export function Clientes() {
               ))
             )}
           </div>
-
-          <div className="admin-list-desktop d-none d-lg-block">
+          ) : (
+          <div className="admin-list-desktop">
             <DataTable columns={columns} data={users} getRowId={(row) => String(row.id)} />
           </div>
+          )}
         </>
       )}
 

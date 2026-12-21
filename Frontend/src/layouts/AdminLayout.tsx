@@ -12,6 +12,7 @@ import { isAuthRequiredFlagSet } from '@/offline/authGrace'
 import { MENSAJE_SIN_CONEXION } from '@/lib/connectionLabels'
 import { LepraNavbar } from '@/components/LepraNavbar'
 import { releaseBootstrapModalLock } from '@/lib/bootstrapModal'
+import { notifyAdminDataChanged } from '@/offline/adminDataEvents'
 
 export function AdminLayout() {
   const navigate = useNavigate()
@@ -68,6 +69,7 @@ export function AdminLayout() {
         await processOutbox({ max: 100 })
         const res = await runAdminIncrementalSync({ force: true })
         if (res.ran) setLastSync(res.serverTime)
+        notifyAdminDataChanged()
       } catch {
         // noop
       } finally {
@@ -125,6 +127,7 @@ export function AdminLayout() {
       }
 
       refreshOutboxCounts()
+      notifyAdminDataChanged()
     } catch (e: any) {
       toast.error(e?.message || 'Error al sincronizar')
     } finally {

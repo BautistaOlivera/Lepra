@@ -20,6 +20,7 @@ import toast from 'react-hot-toast'
 import { DataTable } from '@/components/DataTable'
 import { QuantityStepper } from '@/components/QuantityStepper'
 import { DecimalInput } from '@/components/DecimalInput'
+import { useIsLgUp } from '@/hooks/useIsLgUp'
 
 type CartRow = ReturnType<typeof useCart>['items'][0] & {
   unitPrice: number
@@ -40,6 +41,7 @@ export function Carrito() {
   const { items, updateWeight, adjustPieces, removeItem, clearCart } = useCart()
   const navigate = useNavigate()
   const [loading, setLoading] = useState(false)
+  const isLgUp = useIsLgUp()
 
   const totals: CartRow[] = items.map((i) => {
     const unitPrice = lineUnitPrice(i.product, i.weight)
@@ -212,7 +214,8 @@ export function Carrito() {
 
       <form onSubmit={handleSubmit} className="position-relative">
         {loading ? <LoadingOverlay message="Enviando pedido..." variant="page" /> : null}
-        <div className="cart-items-mobile d-lg-none">
+        {!isLgUp ? (
+        <div className="cart-items-mobile">
           {totals.map((row) => (
             <Card key={row.id_product} className="card-lepra cart-item mb-3">
               <Card.Body className="p-3">
@@ -281,10 +284,11 @@ export function Carrito() {
             </Card>
           ))}
         </div>
-
-        <div className="cart-table-desktop d-none d-lg-block">
+        ) : (
+        <div className="cart-table-desktop">
           <DataTable columns={columns} data={totals} getRowId={(row) => String(row.id_product)} />
         </div>
+        )}
 
         <div className="cart-footer mt-4 pt-3 border-top">
           <div className="cart-footer-total text-center text-lg-end mb-3 mb-lg-0">

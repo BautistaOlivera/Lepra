@@ -18,6 +18,7 @@ import { nextTempId } from '@/offline/ids'
 import { formatMoneyWithSymbol } from '@/lib/formatMoney'
 import { formatDateFromApi } from '@/lib/formatDate'
 import { releaseBootstrapModalLock } from '@/lib/bootstrapModal'
+import { useAdminDataReload } from '@/offline/adminDataEvents'
 
 const MONTHS = [
   'Enero',
@@ -54,17 +55,28 @@ export function Empleados() {
 
   const loadEmployees = useCallback(async () => {
     setLoading(true)
-    const { data } = await getUsersPaginatedOfflineFirst({
-      limit: 100,
-      filters: { rol: 'EMPLOYEE', active: true },
-    })
+    const { data } = await getUsersPaginatedOfflineFirst(
+      {
+        limit: 100,
+        filters: { rol: 'EMPLOYEE', active: true },
+      },
+      {
+        onRefresh: (res) => {
+          if (res.data) setEmployees(res.data.items)
+        },
+      },
+    )
     if (data) setEmployees(data.items)
     setLoading(false)
   }, [])
 
   const loadMonths = useCallback(async (idUser: number, y: number) => {
     setMonthsLoading(true)
-    const res = await getSalaryYearOfflineFirst(idUser, y)
+    const res = await getSalaryYearOfflineFirst(idUser, y, {
+      onRefresh: (fresh) => {
+        if (fresh.data) setMonths(fresh.data.items)
+      },
+    })
     setMonths(res.data?.items ?? [])
     if (res.error) toast.error(res.error.message)
     setMonthsLoading(false)
@@ -78,6 +90,11 @@ export function Empleados() {
     if (selectedId == null) return
     loadMonths(selectedId, year)
   }, [selectedId, year, loadMonths])
+
+  useAdminDataReload(() => {
+    loadEmployees()
+    if (selectedId != null) loadMonths(selectedId, year)
+  })
 
   const selected = employees.find((e) => e.id === selectedId) ?? null
   const byMonth = useMemo(() => {

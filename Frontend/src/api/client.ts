@@ -17,6 +17,13 @@ export function getImageUrl(img: string | null | undefined): string {
   return `${base}${path}`
 }
 
+/** Miniatura `/uploads/{uuid}_thumb.webp` derivada de la foto grande. */
+export function getThumbUrl(img: string | null | undefined): string {
+  const full = getImageUrl(img)
+  if (!full) return ''
+  return full.replace(/(\/uploads\/[^/?#]+)\.webp(?=([?#]|$))/i, '$1_thumb.webp')
+}
+
 function buildHeaders(options: RequestInit): HeadersInit {
   const headers: Record<string, string> = {}
   if (options.body != null && !(options.body instanceof FormData)) {

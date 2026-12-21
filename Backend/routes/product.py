@@ -19,7 +19,7 @@ from services.product_status import (
 from models.product_price_tier import ProductPriceTier
 from config.db import AsyncSessionLocal
 from auth.roles import require_roles
-from services.product_image import UPLOAD_DIR, process_product_upload
+from services.product_image import UPLOAD_DIR, make_product_thumb, process_product_upload, thumb_filename_for
 from services.product_brand import resolve_canonical_brand
 
 product_router = APIRouter(prefix="/product", tags=["Product"])
@@ -130,6 +130,13 @@ async def upload_image(
         )
         with open(filepath, "wb") as f:
             f.write(optimized_content)
+        try:
+            thumb_bytes = make_product_thumb(optimized_content)
+            thumb_path = os.path.join(UPLOAD_DIR, thumb_filename_for(filename))
+            with open(thumb_path, "wb") as f:
+                f.write(thumb_bytes)
+        except Exception:
+            traceback.print_exc()
         url = f"/uploads/{filename}"
         return JSONResponse(
             status_code=200,

@@ -90,15 +90,24 @@ export function AbastecimientoModal({ show, onClose, editing, suppliers }: Abast
   useEffect(() => {
     if (!show) return
     let cancelled = false
-    async function loadProducts() {
+    async function loadProducts(withRefresh: boolean) {
       const acc: Product[] = []
       let cursor: number | null = null
       for (let page = 0; page < 10; page++) {
-        const res = await getProductsPaginatedOfflineFirst({
-          limit: 100,
-          last_seen_id: cursor,
-          filters: { admin_list: true },
-        })
+        const res = await getProductsPaginatedOfflineFirst(
+          {
+            limit: 100,
+            last_seen_id: cursor,
+            filters: { admin_list: true },
+          },
+          withRefresh && page === 0
+            ? {
+                onRefresh: () => {
+                  if (!cancelled) loadProducts(false).catch(() => {})
+                },
+              }
+            : undefined,
+        )
         const items = res.data?.items ?? []
         acc.push(...items)
         cursor = res.data?.next_cursor ?? null
@@ -106,7 +115,7 @@ export function AbastecimientoModal({ show, onClose, editing, suppliers }: Abast
       }
       if (!cancelled) setProducts(acc)
     }
-    loadProducts().catch(() => {})
+    loadProducts(true).catch(() => {})
     return () => {
       cancelled = true
     }

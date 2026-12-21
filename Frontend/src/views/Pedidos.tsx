@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { lazy, Suspense, useState, useEffect, useCallback, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Button, Badge, Form, InputGroup, Card } from 'react-bootstrap'
 import { LoadingCenter } from '@/components/LoadingOverlay'
@@ -10,7 +10,6 @@ import { getOrdersPaginatedOfflineFirst } from '@/repositories/ordersRepo'
 import { Order } from '@/types'
 import toast from 'react-hot-toast'
 import { PedidoModal } from '@/components/modals/PedidoModal'
-import { PedidoPdfModal } from '@/components/modals/PedidoPdfModal'
 import { PedidoNotasModal } from '@/components/modals/PedidoNotasModal'
 import { DataTable } from '@/components/DataTable'
 import { Select } from '@/components/Select'
@@ -30,6 +29,8 @@ import { hasPedidoDraft } from '@/lib/pedidoDraft'
 import { isAdminUser } from '@/offline/admin'
 import { getUsersPaginatedOfflineFirst } from '@/repositories/usersRepo'
 import type { User } from '@/types'
+import { useIsLgUp } from '@/hooks/useIsLgUp'
+import { useAdminDataReload } from '@/offline/adminDataEvents'
 
 const STATUS_LABELS: Record<string, string> = {
   PENDING: 'Pendiente',
@@ -41,6 +42,10 @@ const STATUS_BG: Record<string, string> = {
   FULFILLED: 'success',
   CANCELED: 'secondary',
 }
+const PedidoPdfModal = lazy(() =>
+  import('@/components/modals/PedidoPdfModal').then((m) => ({ default: m.PedidoPdfModal })),
+)
+
 const columnHelper = createColumnHelper<Order>()
 
 function PedidoSyncBadge({ order, pending }: { order: Order; pending: boolean }) {
@@ -73,6 +78,7 @@ export function Pedidos() {
   const [creatorFilter, setCreatorFilter] = useState<string>('')
   const [creators, setCreators] = useState<User[]>([])
   const admin = isAdminUser()
+  const isLgUp = useIsLgUp()
 
   function changeStatusFilter(v: string | null) {
     setStatusFilter(v)
@@ -86,7 +92,9 @@ export function Pedidos() {
     return () => clearTimeout(t)
   }, [search])
 
+  const ordersReq = useRef(0)
   const loadOrders = useCallback(async (lastId?: number) => {
+    const seq = ++ordersReq.current
     setLoading(true)
     const filters: Record<string, unknown> = {}
     if (searchDebounced.trim()) filters.search = searchDebounced.trim()
@@ -94,15 +102,27 @@ export function Pedidos() {
     if (dateTo) filters.date_to = dateTo
     if (statusFilter) filters.status = statusFilter
     if (admin && creatorFilter) filters.created_by = Number(creatorFilter)
-    const { data } = await getOrdersPaginatedOfflineFirst({
-      limit: 20,
-      last_seen_id: lastId ?? null,
-      filters,
-    })
-    if (data) {
-      setOrders((prev) => (lastId ? [...prev, ...data.items] : data.items))
-      setNextCursor(data.next_cursor)
+    const apply = (items: Order[], next: number | null) => {
+      setOrders((prev) => (lastId ? [...prev, ...items] : items))
+      setNextCursor(next)
     }
+    const { data } = await getOrdersPaginatedOfflineFirst(
+      {
+        limit: 20,
+        last_seen_id: lastId ?? null,
+        filters,
+      },
+      lastId
+        ? undefined
+        : {
+            onRefresh: (res) => {
+              if (seq !== ordersReq.current || !res.data) return
+              apply(res.data.items, res.data.next_cursor)
+            },
+          },
+    )
+    if (seq !== ordersReq.current) return
+    if (data) apply(data.items, data.next_cursor)
     setLoading(false)
   }, [searchDebounced, dateFrom, dateTo, statusFilter, creatorFilter, admin])
 
@@ -110,11 +130,29 @@ export function Pedidos() {
     loadOrders()
   }, [loadOrders])
 
+  useAdminDataReload(() => {
+    loadOrders()
+  })
+
   useEffect(() => {
     if (!admin) return
     Promise.all([
-      getUsersPaginatedOfflineFirst({ limit: 20, filters: { rol: 'ADMIN', active: true } }),
-      getUsersPaginatedOfflineFirst({ limit: 100, filters: { rol: 'EMPLOYEE', active: true } }),
+      getUsersPaginatedOfflineFirst(
+        { limit: 20, filters: { rol: 'ADMIN', active: true } },
+        {
+          onRefresh: (admins) => {
+            setCreators((prev) => [...(admins.data?.items ?? []), ...prev.filter((u) => u.rol !== 'ADMIN')])
+          },
+        },
+      ),
+      getUsersPaginatedOfflineFirst(
+        { limit: 100, filters: { rol: 'EMPLOYEE', active: true } },
+        {
+          onRefresh: (employees) => {
+            setCreators((prev) => [...prev.filter((u) => u.rol === 'ADMIN'), ...(employees.data?.items ?? [])])
+          },
+        },
+      ),
     ])
       .then(([admins, employees]) => {
         setCreators([...(admins.data?.items ?? []), ...(employees.data?.items ?? [])])
@@ -401,7 +439,8 @@ export function Pedidos() {
         <LoadingCenter message="Cargando pedidos..." />
       ) : (
         <>
-          <div className="admin-list-mobile d-lg-none">
+          {!isLgUp ? (
+          <div className="admin-list-mobile">
             {orders.length === 0 ? (
               <p className="text-muted text-center py-4 mb-0">No hay pedidos con estos filtros.</p>
             ) : (
@@ -475,10 +514,11 @@ export function Pedidos() {
               </div>
             )}
           </div>
-
-          <div className="admin-list-desktop d-none d-lg-block">
+          ) : (
+          <div className="admin-list-desktop">
             <DataTable columns={columns} data={orders} getRowId={(row) => String(row.id)} />
           </div>
+          )}
         </>
       )}
 
@@ -509,7 +549,11 @@ export function Pedidos() {
           onSaved={onNotasSaved}
         />
       )}
-      {pdfOrder && <PedidoPdfModal order={pdfOrder} show onClose={onPdfClose} />}
+      {pdfOrder && (
+        <Suspense fallback={<LoadingCenter message="Cargando comprobante..." />}>
+          <PedidoPdfModal order={pdfOrder} show onClose={onPdfClose} />
+        </Suspense>
+      )}
     </div>
   )
 }

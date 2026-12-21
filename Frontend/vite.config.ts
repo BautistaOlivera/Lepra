@@ -136,7 +136,9 @@ export default defineConfig(({ mode }) => {
             'pwa-icon-512.png',
             'pwa-maskable-512.png',
             'pdfjs/standard_fonts/*',
+            'assets/**/*.js',
           ],
+          maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           // El SW nuevo espera (no skipWaiting): se activa con el botón
@@ -201,6 +203,9 @@ export default defineConfig(({ mode }) => {
       rollupOptions: {
         output: {
           manualChunks(id) {
+            // El helper de preload de Vite no puede vivir en un chunk pesado:
+            // si cae en `pdf`, el HTML inicial lo precarga en el catálogo.
+            if (id.includes('preload-helper')) return 'vendor'
             if (!id.includes('node_modules')) return
             if (
               id.includes('node_modules/react-dom') ||
@@ -220,6 +225,18 @@ export default defineConfig(({ mode }) => {
             if (id.includes('node_modules/lucide-react')) return 'icons'
             if (id.includes('node_modules/dexie')) return 'dexie'
             if (id.includes('node_modules/pdfjs-dist')) return 'pdfjs'
+            if (
+              id.includes('node_modules/recharts') ||
+              id.includes('node_modules/d3-') ||
+              id.includes('node_modules/victory-vendor') ||
+              id.includes('node_modules/decimal.js-light')
+            ) {
+              return 'charts'
+            }
+            if (id.includes('node_modules/jspdf')) return 'pdf'
+            if (id.includes('node_modules/react-datepicker') || id.includes('node_modules/date-fns')) {
+              return 'datepicker'
+            }
             return 'vendor'
           },
         },
