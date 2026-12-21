@@ -8,8 +8,7 @@ import toast from 'react-hot-toast'
 import { markOnlineAuth } from '@/offline/authGrace'
 import { retryFailed } from '@/offline/outbox'
 import { resetLocalSessionIfUserChanged } from '@/offline/session'
-
-const CHEESE_BG = 'https://images.unsplash.com/photo-1486297678162-eb2a19b0a32d?w=800&q=80'
+import { LEPRA_LOGIN_HERO_IMG } from '@/lib/brandingAssets'
 
 export function Login() {
   const [email, setEmail] = useState('')
@@ -65,7 +64,7 @@ export function Login() {
         <Card className="card-lepra shadow-sm" style={{ maxWidth: 400, width: '100%' }}>
           <div
             className="rounded-top"
-            style={{ height: 140, backgroundImage: `url(${CHEESE_BG})`, backgroundSize: 'cover', backgroundPosition: 'center' }}
+            style={{ height: 140, backgroundImage: `url(${LEPRA_LOGIN_HERO_IMG})`, backgroundSize: 'cover', backgroundPosition: 'center' }}
           />
           <Card.Body className="p-4 position-relative">
             {loading ? <LoadingOverlay message="Ingresando..." variant="page" /> : null}

@@ -9,9 +9,8 @@ import { useCart } from '@/context/CartContext'
 import { ProductImage } from '@/components/ProductImage'
 import { formatMoneyWithSymbol } from '@/lib/formatMoney'
 import { formatWeight, hasWeight } from '@/lib/formatWeight'
+import { LEPRA_ADMIN_HERO_IMG } from '@/lib/brandingAssets'
 import toast from 'react-hot-toast'
-
-const CHEESE_HERO = 'https://images.unsplash.com/photo-1452195100486-9cc805987862?w=1200&q=80'
 
 const CATALOG_CATEGORIES = [
   { value: 'Lacteos', label: 'Lácteos' },
@@ -63,7 +62,7 @@ export function Catalogo() {
     <>
       <div
         className="bg-lepra-hero catalog-hero rounded-bottom-3"
-        style={{ backgroundImage: `url(${CHEESE_HERO})`, backgroundSize: 'cover', backgroundPosition: 'center' }}
+        style={{ backgroundImage: `url(${LEPRA_ADMIN_HERO_IMG})`, backgroundSize: 'cover', backgroundPosition: 'center' }}
       >
         <div className="bg-dark bg-opacity-50 catalog-hero-overlay rounded-bottom-3">
           <Container fluid="sm" className="px-3 px-sm-4">

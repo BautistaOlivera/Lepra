@@ -115,41 +115,11 @@ export async function enqueueOfflineOrderSave(opts: {
   return { mode: 'update', localId }
 }
 
-/** True si hay mutación de pedido pendiente que no debe pisarse con sync del servidor. */
-export async function hasPendingOrderMutation(orderId: number): Promise<boolean> {
-  const rows = await lepraDb.outbox.toArray()
-  for (const r of rows) {
-    if (r.status === 'done') continue
-    const p = r.payload as { id?: number; tempId?: number; order_id?: number } | null
-    if (r.type === 'ORDER_CREATE_ADMIN') {
-      if (Number(p?.tempId) === orderId) return true
-      continue
-    }
-    if (
-      r.type === 'ORDER_UPDATE' ||
-      r.type === 'ORDER_PAYMENT_UPDATE' ||
-      r.type === 'ORDER_STATUS_SET'
-    ) {
-      const pid = Number(p?.id)
-      if (!Number.isFinite(pid)) continue
-      if (pid === orderId) return true
-      if (pid < 0) {
-        const mapped = await lepraDb.idmap.get(['order', pid])
-        if (mapped?.realId === orderId) return true
-      }
-      continue
-    }
-    if (r.type === 'ORDER_PAYMENT_ADD' || r.type === 'ORDER_PAYMENT_DELETE') {
-      const oid = Number(p?.order_id)
-      if (!Number.isFinite(oid)) continue
-      if (oid === orderId) return true
-      if (oid < 0) {
-        const mapped = await lepraDb.idmap.get(['order', oid])
-        if (mapped?.realId === orderId) return true
-      }
-    }
-  }
-  return false
+export type PendingMutationIndex = {
+  orders: Set<number>
+  suppliers: Set<number>
+  purchases: Set<number>
+  salaries: Set<string>
 }
 
 function payloadId(payload: unknown): number {
@@ -158,43 +128,87 @@ function payloadId(payload: unknown): number {
   return Number.isFinite(id) ? id : NaN
 }
 
-async function idMatchesMapped(
-  entity: 'supplier' | 'purchase',
+function addMappedId(
+  target: Set<number>,
   storedId: number,
-  targetId: number,
-): Promise<boolean> {
-  if (storedId === targetId) return true
+  maps: Map<string, number>,
+  entity: 'order' | 'supplier' | 'purchase',
+) {
+  if (!Number.isFinite(storedId)) return
+  target.add(storedId)
   if (storedId < 0) {
-    const mapped = await lepraDb.idmap.get([entity, storedId])
-    if (mapped?.realId === targetId) return true
+    const realId = maps.get(`${entity}:${storedId}`)
+    if (realId != null) target.add(realId)
   }
-  return false
+}
+
+/** Una sola lectura de outbox + idmap para no pisar mutaciones locales pendientes. */
+export async function loadPendingMutationIndex(): Promise<PendingMutationIndex> {
+  const [rows, maps] = await Promise.all([lepraDb.outbox.toArray(), lepraDb.idmap.toArray()])
+  const mapped = new Map<string, number>()
+  for (const row of maps) {
+    mapped.set(`${row.entity}:${row.tempId}`, row.realId)
+  }
+
+  const index: PendingMutationIndex = {
+    orders: new Set(),
+    suppliers: new Set(),
+    purchases: new Set(),
+    salaries: new Set(),
+  }
+
+  for (const r of rows) {
+    if (r.status === 'done') continue
+    const p = r.payload as { id?: number; tempId?: number; order_id?: number } | null
+    if (r.type === 'ORDER_CREATE_ADMIN') {
+      addMappedId(index.orders, Number(p?.tempId), mapped, 'order')
+      continue
+    }
+    if (
+      r.type === 'ORDER_UPDATE' ||
+      r.type === 'ORDER_PAYMENT_UPDATE' ||
+      r.type === 'ORDER_STATUS_SET'
+    ) {
+      addMappedId(index.orders, Number(p?.id), mapped, 'order')
+      continue
+    }
+    if (r.type === 'ORDER_PAYMENT_ADD' || r.type === 'ORDER_PAYMENT_DELETE') {
+      addMappedId(index.orders, Number(p?.order_id), mapped, 'order')
+      continue
+    }
+    if (r.type === 'SUPPLIER_CREATE' || r.type === 'SUPPLIER_UPDATE' || r.type === 'SUPPLIER_DEACTIVATE') {
+      const id = payloadId(r.type === 'SUPPLIER_CREATE' ? { tempId: p?.tempId } : r.payload)
+      addMappedId(index.suppliers, id, mapped, 'supplier')
+      continue
+    }
+    if (r.type === 'PURCHASE_CREATE' || r.type === 'PURCHASE_UPDATE' || r.type === 'PURCHASE_DEACTIVATE') {
+      const id = payloadId(r.type === 'PURCHASE_CREATE' ? { tempId: p?.tempId } : r.payload)
+      addMappedId(index.purchases, id, mapped, 'purchase')
+      continue
+    }
+    if (r.type === 'SALARY_UPSERT') {
+      const data = (r.payload as { data?: { id_user?: number; year?: number; month?: number } } | null)?.data
+      if (data?.id_user != null) index.salaries.add(`${data.id_user}:${data.year}:${data.month}`)
+    }
+  }
+
+  return index
+}
+
+/** True si hay mutación de pedido pendiente que no debe pisarse con sync del servidor. */
+export async function hasPendingOrderMutation(orderId: number): Promise<boolean> {
+  const index = await loadPendingMutationIndex()
+  return index.orders.has(orderId)
 }
 
 export async function hasPendingSupplierMutation(supplierId: number): Promise<boolean> {
-  const rows = await lepraDb.outbox.toArray()
-  for (const r of rows) {
-    if (r.status === 'done') continue
-    if (r.type !== 'SUPPLIER_CREATE' && r.type !== 'SUPPLIER_UPDATE' && r.type !== 'SUPPLIER_DEACTIVATE') {
-      continue
-    }
-    const id = payloadId(r.type === 'SUPPLIER_CREATE' ? { tempId: (r.payload as { tempId?: number })?.tempId } : r.payload)
-    if (await idMatchesMapped('supplier', id, supplierId)) return true
-  }
-  return false
+  const index = await loadPendingMutationIndex()
+  return index.suppliers.has(supplierId)
 }
 
 export async function hasPendingPurchaseMutation(purchaseId: number): Promise<boolean> {
-  const rows = await lepraDb.outbox.toArray()
-  for (const r of rows) {
-    if (r.status === 'done') continue
-    if (r.type !== 'PURCHASE_CREATE' && r.type !== 'PURCHASE_UPDATE' && r.type !== 'PURCHASE_DEACTIVATE') {
-      continue
-    }
-    const id = payloadId(r.type === 'PURCHASE_CREATE' ? { tempId: (r.payload as { tempId?: number })?.tempId } : r.payload)
-    if (await idMatchesMapped('purchase', id, purchaseId)) return true
-  }
-  return false
+  const index = await loadPendingMutationIndex()
+  return index.purchases.has(purchaseId)
 }
 
 export async function getPendingCount(): Promise<number> {

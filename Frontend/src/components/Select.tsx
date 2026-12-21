@@ -18,6 +18,10 @@ interface SelectProps<T = number | string> {
   size?: 'sm' | 'lg'
   disabled?: boolean
   required?: boolean
+  /** Conserva la opción elegida aunque no esté en la página actual de `options`. */
+  selectedLabel?: string
+  onInputChange?: (value: string) => void
+  isLoading?: boolean
 }
 
 const lepraStyles: StylesConfig<SelectOption, false> = {
@@ -69,10 +73,13 @@ export function Select<T extends number | string = number | string>({
   filterOption,
   size,
   disabled,
+  selectedLabel,
+  onInputChange,
+  isLoading,
 }: SelectProps<T>) {
   const selectedOption = value === '' || value === null
     ? null
-    : options.find((o) => o.value === value) ?? null
+    : options.find((o) => o.value === value) ?? { value, label: selectedLabel || String(value) }
 
   const computedStyles =
     size === 'sm'
@@ -90,11 +97,17 @@ export function Select<T extends number | string = number | string>({
       options={options}
       value={selectedOption}
       onChange={(opt) => onChange(opt?.value ?? null)}
+      onInputChange={(text, meta) => {
+        if (meta.action === 'input-change') onInputChange?.(text)
+      }}
       placeholder={placeholder}
       isSearchable={isSearchable}
       isClearable={isClearable}
-      filterOption={(option, inputValue) =>
-        (filterOption ?? defaultFilterOption)(option.data, inputValue)
+      isLoading={isLoading}
+      filterOption={
+        filterOption === null
+          ? null
+          : (option, inputValue) => (filterOption ?? defaultFilterOption)(option.data, inputValue)
       }
       isDisabled={disabled}
       styles={computedStyles}

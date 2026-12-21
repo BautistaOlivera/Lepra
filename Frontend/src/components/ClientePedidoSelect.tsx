@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import CreatableSelect from 'react-select/creatable'
 import type { StylesConfig } from 'react-select'
 import { UserPlus } from 'lucide-react'
@@ -15,6 +16,11 @@ type ClientePedidoSelectProps = {
   value: ClientePedidoValue | null
   onChange: (value: ClientePedidoValue | null) => void
   disabled?: boolean
+  isLoading?: boolean
+  onSearchQuery?: (query: string) => void
+  findExactClient?: (
+    query: string,
+  ) => Promise<{ id: number; name?: string | null; email: string } | undefined>
 }
 
 /** Valor sintético en react-select para “crear nuevo” (no colisiona con ids reales). */
@@ -39,6 +45,10 @@ function isNewUserOption(opt: ClientSelectOption, meta: { action: string }): boo
   if (meta.action === 'create-option') return true
   if (typeof opt.value === 'string' && opt.value.startsWith(NEW_VALUE_PREFIX)) return true
   return /^Nuevo usuario:/i.test(String(opt.label))
+}
+
+function clientLabel(user: { name?: string | null; email: string }): string {
+  return [user.name, user.email].filter(Boolean).join(' — ') || user.email
 }
 
 const lepraStyles: StylesConfig<ClientSelectOption, false> = {
@@ -72,17 +82,17 @@ const lepraStyles: StylesConfig<ClientSelectOption, false> = {
   }),
 }
 
-function defaultFilterOption(option: SelectOption<number>, inputValue: string): boolean {
-  const label = String(option.label).toLowerCase()
-  const search = inputValue
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/\p{Diacritic}/gu, '')
-  const labelNorm = label.normalize('NFD').replace(/\p{Diacritic}/gu, '')
-  return labelNorm.includes(search)
-}
-
-export function ClientePedidoSelect({ options, users, value, onChange, disabled }: ClientePedidoSelectProps) {
+export function ClientePedidoSelect({
+  options,
+  users,
+  value,
+  onChange,
+  disabled,
+  isLoading,
+  onSearchQuery,
+  findExactClient,
+}: ClientePedidoSelectProps) {
+  const queryRef = useRef('')
   const selectedOption: ClientSelectOption | null =
     value?.kind === 'existing'
       ? (options.find((o) => o.value === value.id) ?? { value: value.id, label: value.label })
@@ -98,6 +108,8 @@ export function ClientePedidoSelect({ options, users, value, onChange, disabled 
           value={selectedOption}
           onInputChange={(text, meta) => {
             if (meta.action !== 'input-change') return
+            queryRef.current = text
+            onSearchQuery?.(text)
             const trimmed = text.trim()
             if (!trimmed) {
               onChange(null)
@@ -108,15 +120,25 @@ export function ClientePedidoSelect({ options, users, value, onChange, disabled 
               onChange({
                 kind: 'existing',
                 id: hit.id,
-                label: [hit.name, hit.email].filter(Boolean).join(' — ') || hit.email,
+                label: clientLabel(hit),
               })
               return
             }
             onChange({ kind: 'new', name: text.trimStart() })
+            if (!findExactClient) return
+            void findExactClient(trimmed).then((exact) => {
+              if (!exact || queryRef.current.trim() !== trimmed) return
+              onChange({
+                kind: 'existing',
+                id: exact.id,
+                label: clientLabel(exact),
+              })
+            })
           }}
           onChange={(opt, meta) => {
             if (meta.action === 'clear' || !opt) {
               onChange(null)
+              onSearchQuery?.('')
               return
             }
             if (isNewUserOption(opt, meta)) {
@@ -138,7 +160,8 @@ export function ClientePedidoSelect({ options, users, value, onChange, disabled 
           isSearchable
           isClearable
           isDisabled={disabled}
-          filterOption={(option, raw) => defaultFilterOption(option.data as SelectOption<number>, raw)}
+          isLoading={isLoading}
+          filterOption={null}
           formatCreateLabel={(input) => `Nuevo usuario: ${input.trim()}`}
           styles={lepraStyles}
           menuPortalTarget={typeof document !== 'undefined' ? document.body : undefined}

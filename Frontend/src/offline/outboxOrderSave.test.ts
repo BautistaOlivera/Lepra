@@ -39,6 +39,7 @@ vi.mock('./db', () => {
         get: vi.fn(async ([entity, tempId]: [string, number]) =>
           idmapRows.find((r) => r.entity === entity && r.tempId === tempId),
         ),
+        toArray: vi.fn(async () => [...idmapRows]),
         put: vi.fn(async (row: any) => {
           idmapRows.push(row)
         }),

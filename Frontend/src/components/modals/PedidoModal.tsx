@@ -3,6 +3,7 @@ import { Modal, Form, Button, Table } from 'react-bootstrap'
 import { LepraModal } from '@/components/LepraModal'
 import { ModalBusyFrame } from '@/components/LoadingOverlay'
 import { createOrder, updateOrder } from '@/api/order'
+import { getProduct } from '@/api/product'
 import { createUser } from '@/api/user'
 import { getUsersPaginatedOfflineFirst } from '@/repositories/usersRepo'
 import { getProductsPaginatedOfflineFirst } from '@/repositories/productsRepo'
@@ -39,6 +40,9 @@ import {
 import { useConfirm } from '@/context/ConfirmContext'
 
 type SubmitPhase = 'idle' | 'client' | 'order'
+
+const LIST_LIMIT = 20
+const SEARCH_DEBOUNCE_MS = 300
 
 function submitPhaseMessage(phase: SubmitPhase, editing: boolean): string {
   switch (phase) {
@@ -85,6 +89,51 @@ function linePieces(line: PedidoLine): number {
   const w = lineWeightKg(line)
   if (w == null) return 0
   return Math.max(0, Math.round(w / piece))
+}
+
+function productOptionLabel(p: Product): string {
+  const parts = [p.name]
+  if (p.brand) parts[0] = `${p.name} (${p.brand})`
+  if (hasWeight(p.weight)) parts.push(formatWeight(p.weight))
+  return parts.join(' · ')
+}
+
+function lineProductLabel(line: PedidoLine, order?: Order | null): string | undefined {
+  if (line.product) return productOptionLabel(line.product)
+  const fromOrder = order?.lines?.find((l) => l.id_product === line.id_product)
+  if (!fromOrder?.product_name) return undefined
+  return fromOrder.product_brand
+    ? `${fromOrder.product_name} (${fromOrder.product_brand})`
+    : fromOrder.product_name
+}
+
+function mergeById<T extends { id: number }>(base: T[], extra: T[]): T[] {
+  const map = new Map<number, T>()
+  for (const item of base) map.set(item.id, item)
+  for (const item of extra) map.set(item.id, item)
+  return Array.from(map.values())
+}
+
+async function loadProductById(id: number): Promise<Product | undefined> {
+  const local = await lepraDb.products.get(id)
+  if (local) return local
+  if (!isOnlineNow() || id <= 0) return undefined
+  const res = await getProduct(id)
+  if (res.data) {
+    await lepraDb.products.put(res.data)
+    return res.data
+  }
+  return undefined
+}
+
+async function hydrateLinesWithProducts(lines: PedidoLine[]): Promise<PedidoLine[]> {
+  const ids = [...new Set(lines.map((l) => l.id_product).filter((id) => id !== 0))]
+  const loaded = await Promise.all(ids.map((id) => loadProductById(id)))
+  const byId = new Map(ids.map((id, i) => [id, loaded[i]]))
+  return lines.map((line) => ({
+    ...line,
+    product: line.id_product ? byId.get(line.id_product) ?? line.product : undefined,
+  }))
 }
 
 function hydrateLines(draftLines: PedidoDraft['lines'], products: Product[]): PedidoLine[] {
@@ -136,6 +185,12 @@ export function PedidoModal({ show, onClose, onDraftChange, order = null }: Pedi
   const [extraAmount, setExtraAmount] = useState('')
   const [extraNote, setExtraNote] = useState('')
   const [resumedDraft, setResumedDraft] = useState(false)
+  const [userSearch, setUserSearch] = useState('')
+  const [productSearch, setProductSearch] = useState('')
+  const [userSearchDebounced, setUserSearchDebounced] = useState('')
+  const [productSearchDebounced, setProductSearchDebounced] = useState('')
+  const [searchingUsers, setSearchingUsers] = useState(false)
+  const [searchingProducts, setSearchingProducts] = useState(false)
 
   const validLines = lines.filter((l) => l.id_product !== 0)
   const [submitPhase, setSubmitPhase] = useState<SubmitPhase>('idle')
@@ -144,6 +199,12 @@ export function PedidoModal({ show, onClose, onDraftChange, order = null }: Pedi
 
   const draftRef = useRef({ clientValue, lines, extraAmount, extraNote })
   draftRef.current = { clientValue, lines, extraAmount, extraNote }
+  const linesRef = useRef(lines)
+  linesRef.current = lines
+  const userSearchRef = useRef(userSearchDebounced)
+  userSearchRef.current = userSearchDebounced
+  const productSearchRef = useRef(productSearchDebounced)
+  productSearchRef.current = productSearchDebounced
 
   const notifyDraft = useCallback(
     (has: boolean) => {
@@ -153,8 +214,22 @@ export function PedidoModal({ show, onClose, onDraftChange, order = null }: Pedi
   )
 
   useEffect(() => {
+    const t = setTimeout(() => setUserSearchDebounced(userSearch), SEARCH_DEBOUNCE_MS)
+    return () => clearTimeout(t)
+  }, [userSearch])
+
+  useEffect(() => {
+    const t = setTimeout(() => setProductSearchDebounced(productSearch), SEARCH_DEBOUNCE_MS)
+    return () => clearTimeout(t)
+  }, [productSearch])
+
+  useEffect(() => {
     if (!show) {
       setLoadingData(false)
+      setUserSearch('')
+      setProductSearch('')
+      setUserSearchDebounced('')
+      setProductSearchDebounced('')
       return
     }
     setLoadingData(true)
@@ -200,38 +275,49 @@ export function PedidoModal({ show, onClose, onDraftChange, order = null }: Pedi
 
     Promise.all([
       getUsersPaginatedOfflineFirst(
-        { limit: 100, filters: {} },
+        { limit: LIST_LIMIT, filters: {} },
         {
           onRefresh: (usersRes) => {
+            if (userSearchRef.current.trim()) return
             if (usersRes.data) setUsers(usersRes.data.items)
           },
         },
       ),
       getProductsPaginatedOfflineFirst(
-        { limit: 100, filters: { admin_list: true } },
+        { limit: LIST_LIMIT, filters: { admin_list: true } },
         {
           onRefresh: (productsRes) => {
+            if (productSearchRef.current.trim()) return
             const nextProducts = productsRes.data?.items ?? []
             if (!productsRes.data) return
-            setProducts(nextProducts)
+            setProducts((prev) => {
+              const selected = prev.filter((p) => linesRef.current.some((l) => l.id_product === p.id))
+              return mergeById(nextProducts, selected)
+            })
             setLines((prev) =>
               prev.map((line) => ({
                 ...line,
-                product: line.id_product ? nextProducts.find((p) => p.id === line.id_product) : undefined,
+                product: line.id_product
+                  ? nextProducts.find((p) => p.id === line.id_product) ?? line.product
+                  : undefined,
               })),
             )
           },
         },
       ),
     ])
-      .then(([usersRes, productsRes]) => {
+      .then(async ([usersRes, productsRes]) => {
         const nextProducts = productsRes.data?.items ?? []
         if (usersRes.data) setUsers(usersRes.data.items)
         if (productsRes.data) setProducts(nextProducts)
         if (editing && order) {
-          setLines(hydrateOrderLines(order, nextProducts))
+          const hydrated = await hydrateLinesWithProducts(hydrateOrderLines(order, nextProducts))
+          setLines(hydrated)
+          setProducts((prev) => mergeById(prev, hydrated.map((l) => l.product).filter((p): p is Product => !!p)))
         } else if (draft?.lines?.length) {
-          setLines(hydrateLines(draft.lines, nextProducts))
+          const hydrated = await hydrateLinesWithProducts(hydrateLines(draft.lines, nextProducts))
+          setLines(hydrated)
+          setProducts((prev) => mergeById(prev, hydrated.map((l) => l.product).filter((p): p is Product => !!p)))
         }
         if (productsRes.error) toast.error(productsRes.error.message || 'Error al cargar productos')
         if (usersRes.error) toast.error(usersRes.error.message || 'Error al cargar clientes')
@@ -239,6 +325,82 @@ export function PedidoModal({ show, onClose, onDraftChange, order = null }: Pedi
       .catch(() => toast.error('Error al cargar datos'))
       .finally(() => setLoadingData(false))
   }, [show, editing, order])
+
+  useEffect(() => {
+    if (!show || loadingData) return
+    let cancelled = false
+    setSearchingUsers(true)
+    const filters: Record<string, unknown> = {}
+    if (userSearchDebounced.trim()) filters.search = userSearchDebounced.trim()
+    void getUsersPaginatedOfflineFirst(
+      { limit: LIST_LIMIT, filters },
+      {
+        onRefresh: (usersRes) => {
+          if (!cancelled && usersRes.data) setUsers(usersRes.data.items)
+        },
+      },
+    )
+      .then((usersRes) => {
+        if (!cancelled && usersRes.data) setUsers(usersRes.data.items)
+      })
+      .finally(() => {
+        if (!cancelled) setSearchingUsers(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [show, loadingData, userSearchDebounced])
+
+  useEffect(() => {
+    if (!show || loadingData) return
+    let cancelled = false
+    setSearchingProducts(true)
+    const filters: Record<string, unknown> = { admin_list: true }
+    if (productSearchDebounced.trim()) filters.search = productSearchDebounced.trim()
+    void getProductsPaginatedOfflineFirst(
+      { limit: LIST_LIMIT, filters },
+      {
+        onRefresh: (productsRes) => {
+          if (cancelled || !productsRes.data) return
+          const nextProducts = productsRes.data.items
+          setProducts((prev) => {
+            const selected = prev.filter((p) => linesRef.current.some((l) => l.id_product === p.id))
+            return mergeById(nextProducts, selected)
+          })
+          setLines((prev) =>
+            prev.map((line) => ({
+              ...line,
+              product: line.id_product
+                ? nextProducts.find((p) => p.id === line.id_product) ?? line.product
+                : undefined,
+            })),
+          )
+        },
+      },
+    )
+      .then((productsRes) => {
+        if (cancelled || !productsRes.data) return
+        const nextProducts = productsRes.data.items
+        setProducts((prev) => {
+          const selected = prev.filter((p) => linesRef.current.some((l) => l.id_product === p.id))
+          return mergeById(nextProducts, selected)
+        })
+        setLines((prev) =>
+          prev.map((line) => ({
+            ...line,
+            product: line.id_product
+              ? nextProducts.find((p) => p.id === line.id_product) ?? line.product
+              : undefined,
+          })),
+        )
+      })
+      .finally(() => {
+        if (!cancelled) setSearchingProducts(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [show, loadingData, productSearchDebounced])
 
   function persistMinimize() {
     if (editing) {
@@ -282,37 +444,49 @@ export function PedidoModal({ show, onClose, onDraftChange, order = null }: Pedi
   }
 
   function addLine() {
-    if (products.length === 0) {
-      toast.error('No hay productos cargados')
-      return
-    }
     setLines([...lines, { id_product: 0, weight: '', price: '' }])
   }
 
-  function updateLine(
-    index: number,
-    field: 'id_product' | 'weight' | 'pieces' | 'price',
-    value: number | string | null,
-  ) {
-    const newLines = [...lines]
-    const line = newLines[index]
-    if (field === 'id_product') {
-      if (value == null || value === 0) {
+  async function selectLineProduct(index: number, productId: number | null) {
+    if (productId == null || productId === 0) {
+      setLines((prev) => {
+        const next = [...prev]
+        const line = { ...next[index] }
         line.id_product = 0
         line.price = ''
         line.product = undefined
         line.weight = ''
-      } else {
-        const product = products.find((x) => x.id === value)
-        if (product) {
-          line.id_product = product.id
-          line.product = product
-          // Admin puede dejar sin pesar: no autocompletar kg/cantidad.
-          line.weight = ''
-          line.price = String(product.price)
-        }
-      }
-    } else if (field === 'weight' && typeof value === 'string') {
+        next[index] = line
+        return next
+      })
+      return
+    }
+    const product = products.find((x) => x.id === productId) ?? (await loadProductById(productId))
+    if (!product) {
+      toast.error('No se pudo cargar el producto')
+      return
+    }
+    setProducts((prev) => mergeById(prev, [product]))
+    setLines((prev) => {
+      const next = [...prev]
+      const line = { ...next[index] }
+      line.id_product = product.id
+      line.product = product
+      line.weight = ''
+      line.price = String(product.price)
+      next[index] = line
+      return next
+    })
+  }
+
+  function updateLine(
+    index: number,
+    field: 'weight' | 'pieces' | 'price',
+    value: number | string | null,
+  ) {
+    const newLines = [...lines]
+    const line = newLines[index]
+    if (field === 'weight' && typeof value === 'string') {
       line.weight = value
       recalcPrice(line)
     } else if (field === 'pieces' && typeof value === 'number' && line.product) {
@@ -355,14 +529,28 @@ export function PedidoModal({ show, onClose, onDraftChange, order = null }: Pedi
     value: u.id,
     label: [u.name, u.email].filter(Boolean).join(' — ') || u.email,
   }))
-  const productOptions: SelectOption<number>[] = products.map((p) => {
-    const parts = [p.name]
-    if (p.brand) parts[0] = `${p.name} (${p.brand})`
-    if (hasWeight(p.weight)) parts.push(formatWeight(p.weight))
-    return { value: p.id, label: parts.join(' · ') }
-  })
+  const productOptions: SelectOption<number>[] = products.map((p) => ({
+    value: p.id,
+    label: productOptionLabel(p),
+  }))
 
-  function resolveClient(): { idUser: number; displayName: string; createNew: false } | { newName: string; createNew: true } | null {
+  async function findExactClient(query: string): Promise<User | undefined> {
+    const local = findUserByClientQuery(users, query)
+    if (local) return users.find((u) => u.id === local.id)
+    const res = await getUsersPaginatedOfflineFirst({
+      limit: LIST_LIMIT,
+      filters: { search: query.trim() },
+    })
+    const hit = findUserByClientQuery(res.data?.items ?? [], query)
+    if (!hit) return undefined
+    const user = (res.data?.items ?? []).find((u) => u.id === hit.id)
+    if (user) setUsers((prev) => mergeById(prev, [user]))
+    return user
+  }
+
+  async function resolveClient(): Promise<
+    { idUser: number; displayName: string; createNew: false } | { newName: string; createNew: true } | null
+  > {
     if (!clientValue) return null
     if (clientValue.kind === 'existing') {
       const u = users.find((x) => x.id === clientValue.id)
@@ -374,11 +562,11 @@ export function PedidoModal({ show, onClose, onDraftChange, order = null }: Pedi
     }
     const name = clientValue.name.trim()
     if (name.length < 2) return null
-    const existing = findUserByClientQuery(users, name)
+    const existing = (await findExactClient(name)) ?? findUserByClientQuery(users, name)
     if (existing) {
       return {
         idUser: existing.id,
-        displayName: existing.name || existing.email,
+        displayName: existing.name || existing.email || name,
         createNew: false,
       }
     }
@@ -387,7 +575,7 @@ export function PedidoModal({ show, onClose, onDraftChange, order = null }: Pedi
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    const client = resolveClient()
+    const client = await resolveClient()
     if (!client) {
       toast.error('Escribí o elegí un cliente')
       return
@@ -640,6 +828,9 @@ export function PedidoModal({ show, onClose, onDraftChange, order = null }: Pedi
               value={clientValue}
               onChange={setClientValue}
               disabled={busy}
+              isLoading={searchingUsers}
+              onSearchQuery={setUserSearch}
+              findExactClient={findExactClient}
             />
             <Form.Text className="text-muted">
               Elegí uno de la lista o escribí un nombre; si no hay coincidencia, se crea un cliente nuevo al guardar.
@@ -655,7 +846,7 @@ export function PedidoModal({ show, onClose, onDraftChange, order = null }: Pedi
               variant="outline-dark"
               size="sm"
               onClick={addLine}
-              disabled={busy || products.length === 0}
+              disabled={busy}
             >
               + Agregar
             </Button>
@@ -692,7 +883,13 @@ export function PedidoModal({ show, onClose, onDraftChange, order = null }: Pedi
                       size="sm"
                       options={productOptions}
                       value={l.id_product === 0 ? null : l.id_product}
-                      onChange={(id) => updateLine(i, 'id_product', id ?? 0)}
+                      selectedLabel={lineProductLabel(l, order)}
+                      onChange={(id) => {
+                        void selectLineProduct(i, id)
+                      }}
+                      onInputChange={setProductSearch}
+                      filterOption={null}
+                      isLoading={searchingProducts}
                       placeholder="Buscar por nombre..."
                       isSearchable
                     />

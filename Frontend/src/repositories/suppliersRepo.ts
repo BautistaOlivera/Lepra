@@ -3,39 +3,35 @@ import { getSuppliersPaginated } from '@/api/supplier'
 import { lepraDb } from '@/offline/db'
 import { isAdminUser } from '@/offline/admin'
 import { isOnlineNow } from '@/offline/network'
-import { hasPendingSupplierMutation } from '@/offline/outbox'
-import { clampLimit, toOfflinePage } from './pagination'
+import { loadPendingMutationIndex } from '@/offline/outbox'
+import { clampLimit, pageLocalByIdDesc } from './pagination'
 import { hasUsableCache, refreshInBackground, type OfflineFirstOptions, type RepoResult } from './offlineFirst'
 
 type SuppliersPage = RepoResult<PaginatedResponse<Supplier>>
 
-function filterSuppliers(all: Supplier[], filters: Record<string, unknown> = {}): Supplier[] {
-  let items = all
+function supplierMatches(s: Supplier, filters: Record<string, unknown> = {}): boolean {
   const search = typeof filters.search === 'string' ? filters.search.trim().toLowerCase() : ''
-  if (search) {
-    items = items.filter((s) => s.name.toLowerCase().includes(search))
-  }
-  if (typeof filters.active === 'boolean') {
-    items = items.filter((s) => s.active === filters.active)
-  }
-  return items
-}
-
-async function preferLocalIfPending(serverItem: Supplier): Promise<Supplier> {
-  if (!(await hasPendingSupplierMutation(serverItem.id))) return serverItem
-  const local = await lepraDb.suppliers.get(serverItem.id)
-  return local ?? serverItem
+  if (search && !s.name.toLowerCase().includes(search)) return false
+  if (typeof filters.active === 'boolean' && s.active !== filters.active) return false
+  return true
 }
 
 async function fetchSuppliersOnline(params: PaginatedRequest, limit: number): Promise<SuppliersPage> {
   const res = await getSuppliersPaginated({ ...params, limit })
   if (res.data?.items?.length) {
+    const pending = await loadPendingMutationIndex()
     const merged: Supplier[] = []
+    const toPut: Supplier[] = []
     for (const item of res.data.items) {
-      const preferred = await preferLocalIfPending(item)
-      merged.push(preferred)
-      if (preferred === item) await lepraDb.suppliers.put(item)
+      if (pending.suppliers.has(item.id)) {
+        const local = await lepraDb.suppliers.get(item.id)
+        merged.push(local ?? item)
+        continue
+      }
+      merged.push(item)
+      toPut.push(item)
     }
+    if (toPut.length) await lepraDb.suppliers.bulkPut(toPut)
     return { data: { ...res.data, items: merged } }
   }
   return res
@@ -49,9 +45,10 @@ async function readSuppliersLocal(
   if (!isAdminUser()) {
     return { error: { status: 0, message: 'Sin conexión' } }
   }
-  const all = await lepraDb.suppliers.toArray()
-  const filtered = filterSuppliers(all, filters)
-  return { data: toOfflinePage(filtered, { ...params, limit }, (s) => s.id) }
+  const page = await pageLocalByIdDesc(lepraDb.suppliers, { ...params, limit }, (s) =>
+    supplierMatches(s, filters),
+  )
+  return { data: page }
 }
 
 export async function getSuppliersPaginatedOfflineFirst(

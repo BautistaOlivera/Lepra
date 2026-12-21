@@ -21,6 +21,7 @@ import {
   getExistingProductBrands,
   getProductsPaginatedOfflineFirst,
 } from '@/repositories/productsRepo'
+import { PLACEHOLDER_LACTEOS_IMG } from '@/lib/brandingAssets'
 import {
   type TierDraft,
   tierDraftsFromProduct,
@@ -73,7 +74,7 @@ export function ProductoModal({ show, onClose, editingProduct, onCreated }: Prod
   const lastBrandRef = useRef('')
 
   const isEditing = !!editingProduct
-  const imgDisplayUrl = img ? getImageUrl(img) : 'https://images.unsplash.com/photo-1486297678162-eb2a19b0a32d?w=200&q=80'
+  const imgDisplayUrl = img ? getImageUrl(img) : PLACEHOLDER_LACTEOS_IMG
   function parsePriceInput(raw: string): { ok: true; value: number } | { ok: false; message: string } {
     const trimmed = raw.trim().replace(',', '.')
     if (!trimmed) return { ok: false, message: 'Precio inválido' }

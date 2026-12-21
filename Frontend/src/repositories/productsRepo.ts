@@ -3,52 +3,45 @@ import { getProductsPaginated } from '@/api/product'
 import { lepraDb } from '@/offline/db'
 import { isStaffUser } from '@/offline/admin'
 import { isOnlineNow } from '@/offline/network'
-import { clampLimit, toOfflinePage } from './pagination'
+import { clampLimit, pageLocalByIdDesc } from './pagination'
 import { mergeProductForCache } from '@/lib/productMerge'
 import { isProductInCatalog, isProductInactive, productStatus } from '@/lib/productStatus'
 import { hasUsableCache, refreshInBackground, type OfflineFirstOptions, type RepoResult } from './offlineFirst'
 
 type ProductsPage = RepoResult<PaginatedResponse<Product>>
 
-function filterProducts(all: Product[], filters: Record<string, unknown> = {}): Product[] {
-  let items = all
+function productMatches(p: Product, filters: Record<string, unknown> = {}): boolean {
   const search = typeof filters.search === 'string' ? filters.search.trim().toLowerCase() : ''
   if (search) {
-    items = items.filter((p) =>
-      [p.name, p.brand ?? ''].some((x) => String(x).toLowerCase().includes(search))
-    )
+    const hit = [p.name, p.brand ?? ''].some((x) => String(x).toLowerCase().includes(search))
+    if (!hit) return false
   }
   const category = typeof filters.category === 'string' ? filters.category.trim().toLowerCase() : ''
-  if (category) items = items.filter((p) => String(p.category ?? '').toLowerCase() === category)
+  if (category && String(p.category ?? '').toLowerCase() !== category) return false
 
   const adminList = filters.admin_list === true
   const statusFilter = typeof filters.status === 'string' ? filters.status : null
   if (adminList) {
-    if (statusFilter === 'inactive' || filters.active === false) {
-      items = items.filter((p) => isProductInactive(p))
-    } else if (statusFilter === 'sin_stock') {
-      items = items.filter((p) => productStatus(p) === 'sin_stock')
-    } else if (statusFilter === 'active' || filters.active === true) {
-      items = items.filter((p) => isProductInCatalog(p))
-    } else {
-      items = items.filter((p) => !isProductInactive(p))
-    }
-  } else if (typeof filters.active === 'boolean') {
-    items = items.filter((p) => p.active === filters.active)
-    if (filters.active) items = items.filter((p) => isProductInCatalog(p))
-  } else {
-    items = items.filter((p) => isProductInCatalog(p))
+    if (statusFilter === 'inactive' || filters.active === false) return isProductInactive(p)
+    if (statusFilter === 'sin_stock') return productStatus(p) === 'sin_stock'
+    if (statusFilter === 'active' || filters.active === true) return isProductInCatalog(p)
+    return !isProductInactive(p)
   }
-  return items
+  if (typeof filters.active === 'boolean') {
+    if (p.active !== filters.active) return false
+    if (filters.active) return isProductInCatalog(p)
+    return true
+  }
+  return isProductInCatalog(p)
 }
 
 async function fetchProductsOnline(params: PaginatedRequest, limit: number): Promise<ProductsPage> {
   const res = await getProductsPaginated({ ...params, limit })
   if (res.data?.items?.length) {
-    for (const item of res.data.items) {
-      const existing = await lepraDb.products.get(item.id)
-      await lepraDb.products.put(mergeProductForCache(existing, item))
-    }
+    const existingRows = await lepraDb.products.bulkGet(res.data.items.map((item) => item.id))
+    await lepraDb.products.bulkPut(
+      res.data.items.map((item, i) => mergeProductForCache(existingRows[i], item)),
+    )
   }
   return res
 }
@@ -61,9 +54,9 @@ async function readProductsLocal(
   if (!isStaffUser()) {
     return { error: { status: 0, message: 'Sin conexión' } }
   }
-  const all = await lepraDb.products.toArray()
-  const filtered = filterProducts(all, filters)
-  const page = toOfflinePage(filtered, { ...params, limit }, (p) => p.id)
+  const page = await pageLocalByIdDesc(lepraDb.products, { ...params, limit }, (p) =>
+    productMatches(p, filters),
+  )
   return { data: page }
 }
 

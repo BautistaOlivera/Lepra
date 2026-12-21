@@ -1,6 +1,8 @@
 /** Imágenes de marca usadas en UI (catálogo / admin). */
-export const LEPRA_ADMIN_HERO_IMG =
-  'https://images.unsplash.com/photo-1452195100486-9cc805987862?w=1200&q=80'
+export const LEPRA_ADMIN_HERO_IMG = '/branding/hero-lacteos.webp'
+
+/** Fondo del login, versión local más chica. */
+export const LEPRA_LOGIN_HERO_IMG = '/branding/login-lacteos.webp'
 
 /** Placeholder para productos sin imagen (lácteos / default), servido local. */
 export const PLACEHOLDER_LACTEOS_IMG = '/branding/quesos-placeholder.jpg'

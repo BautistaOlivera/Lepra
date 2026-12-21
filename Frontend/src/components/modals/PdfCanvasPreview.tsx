@@ -1,4 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
+import { isLegacyClient } from '@/lib/legacyBrowser'
+
+function previewPixelRatio(): number {
+  if (typeof window === 'undefined') return 1
+  const coarse = window.matchMedia?.('(pointer: coarse)')?.matches ?? false
+  if (isLegacyClient() || window.innerWidth < 992 || coarse) return 1
+  return Math.min(window.devicePixelRatio || 1, 2)
+}
 
 type PdfViewport = { width: number; height: number }
 
@@ -75,7 +83,7 @@ export function PdfCanvasPreview({
       if (cancelled) return
       host.replaceChildren()
       const targetWidth = Math.max(280, Math.min(host.clientWidth || window.innerWidth - 24, 900))
-      const ratio = Math.min(window.devicePixelRatio || 1, 2)
+      const ratio = previewPixelRatio()
       for (let i = 1; i <= pdf.numPages; i++) {
         const page = await pdf.getPage(i)
         if (cancelled) return

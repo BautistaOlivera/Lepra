@@ -4,7 +4,7 @@ import { isOnlineNow } from './network'
 import { syncOrders, syncProducts, syncPurchases, syncSalaries, syncSuppliers, syncUsers } from '@/api/sync'
 import { mergeProductForCache } from '@/lib/productMerge'
 import type { Product } from '@/types'
-import { hasPendingOrderMutation, hasPendingPurchaseMutation, hasPendingSupplierMutation } from './outbox'
+import { loadPendingMutationIndex } from './outbox'
 
 const TTL_MS = 5 * 60 * 1000
 
@@ -113,78 +113,63 @@ export async function runAdminIncrementalSync(opts?: { force?: boolean }): Promi
     usersUpserted = usersRes.data.items.length
     serverTime = Math.max(serverTime, usersRes.data.serverTime)
   }
+  const pending = await loadPendingMutationIndex()
+
   if (productsRes.data) {
-    for (const item of productsRes.data.items) {
-      const existing = await lepraDb.products.get(item.id)
-      const merged = mergeProductForCache(existing, item as Product)
-      await lepraDb.products.put(merged)
-    }
+    const incoming = productsRes.data.items as Product[]
+    const existingRows = await lepraDb.products.bulkGet(incoming.map((item) => item.id))
+    const merged = incoming.map((item, i) => mergeProductForCache(existingRows[i], item))
+    if (merged.length) await lepraDb.products.bulkPut(merged)
     await setLastSync('products_lastSync', productsRes.data.serverTime)
     productsUpserted = productsRes.data.items.length
     serverTime = Math.max(serverTime, productsRes.data.serverTime)
   }
   if (ordersRes.data) {
-    let putCount = 0
-    for (const item of ordersRes.data.items) {
-      // No pisar cambios locales todavía no enviados (edición / notas / estado).
-      if (await hasPendingOrderMutation(item.id)) {
-        continue
-      }
-      const existing = await lepraDb.orders.get(item.id)
-      const merged =
-        existing?.lines?.length && !item.lines?.length
-          ? { ...item, lines: existing.lines, user_name: item.user_name ?? existing.user_name }
-          : item
-      await lepraDb.orders.put(merged)
-      putCount++
-    }
+    const writable = ordersRes.data.items.filter((item) => !pending.orders.has(item.id))
+    const existingRows = writable.length
+      ? await lepraDb.orders.bulkGet(writable.map((item) => item.id))
+      : []
+    const merged = writable.map((item, i) => {
+      const existing = existingRows[i]
+      return existing?.lines?.length && !item.lines?.length
+        ? { ...item, lines: existing.lines, user_name: item.user_name ?? existing.user_name }
+        : item
+    })
+    if (merged.length) await lepraDb.orders.bulkPut(merged)
     await setLastSync('orders_lastSync', ordersRes.data.serverTime)
-    ordersUpserted = putCount
+    ordersUpserted = merged.length
     serverTime = Math.max(serverTime, ordersRes.data.serverTime)
   }
   if (suppliersRes.data) {
-    let putCount = 0
-    for (const item of suppliersRes.data.items) {
-      if (await hasPendingSupplierMutation(item.id)) continue
-      await lepraDb.suppliers.put(item)
-      putCount++
-    }
+    const writable = suppliersRes.data.items.filter((item) => !pending.suppliers.has(item.id))
+    if (writable.length) await lepraDb.suppliers.bulkPut(writable)
     await setLastSync('suppliers_lastSync', suppliersRes.data.serverTime)
-    suppliersUpserted = putCount
+    suppliersUpserted = writable.length
     serverTime = Math.max(serverTime, suppliersRes.data.serverTime)
   }
   if (purchasesRes.data) {
-    let putCount = 0
-    for (const item of purchasesRes.data.items) {
-      if (await hasPendingPurchaseMutation(item.id)) continue
-      const existing = await lepraDb.purchases.get(item.id)
-      const merged =
-        existing?.lines?.length && !item.lines?.length
-          ? { ...item, lines: existing.lines, supplier_name: item.supplier_name ?? existing.supplier_name }
-          : item
-      await lepraDb.purchases.put(merged)
-      putCount++
-    }
+    const writable = purchasesRes.data.items.filter((item) => !pending.purchases.has(item.id))
+    const existingRows = writable.length
+      ? await lepraDb.purchases.bulkGet(writable.map((item) => item.id))
+      : []
+    const merged = writable.map((item, i) => {
+      const existing = existingRows[i]
+      return existing?.lines?.length && !item.lines?.length
+        ? { ...item, lines: existing.lines, supplier_name: item.supplier_name ?? existing.supplier_name }
+        : item
+    })
+    if (merged.length) await lepraDb.purchases.bulkPut(merged)
     await setLastSync('purchases_lastSync', purchasesRes.data.serverTime)
-    purchasesUpserted = putCount
+    purchasesUpserted = merged.length
     serverTime = Math.max(serverTime, purchasesRes.data.serverTime)
   }
   if (salariesRes.data) {
-    const pendingRows = await lepraDb.outbox.toArray()
-    const pendingKeys = new Set<string>()
-    for (const row of pendingRows) {
-      if (row.status === 'done' || row.type !== 'SALARY_UPSERT') continue
-      const data = (row.payload as { data?: { id_user?: number; year?: number; month?: number } } | null)?.data
-      if (data?.id_user != null) pendingKeys.add(`${data.id_user}:${data.year}:${data.month}`)
-    }
-    let putCount = 0
-    for (const item of salariesRes.data.items) {
-      if (pendingKeys.has(`${item.id_user}:${item.year}:${item.month}`)) continue
-      await lepraDb.salaryMonths.put(item)
-      putCount++
-    }
+    const writable = salariesRes.data.items.filter(
+      (item) => !pending.salaries.has(`${item.id_user}:${item.year}:${item.month}`),
+    )
+    if (writable.length) await lepraDb.salaryMonths.bulkPut(writable)
     await setLastSync('salaries_lastSync', salariesRes.data.serverTime)
-    salariesUpserted = putCount
+    salariesUpserted = writable.length
     serverTime = Math.max(serverTime, salariesRes.data.serverTime)
   }
 
